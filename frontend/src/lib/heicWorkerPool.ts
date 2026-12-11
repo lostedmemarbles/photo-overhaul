@@ -13,7 +13,8 @@ export const HEIC_DECODE_CONCURRENCY = Math.min(
 // forever - a stuck WASM call (e.g. a pathological/corrupt HEIC file that
 // sends the decoder into a spin instead of throwing) otherwise blocks its
 // whole runWithConcurrency lane permanently, silently stalling the entire
-// batch: the exact failure mode this timeout exists to prevent.
+// batch: the exact failure mode this timeout exists to prevent. The clock
+// starts when a worker actually picks the job up, not while it's queued.
 const JOB_TIMEOUT_MS = 30_000
 
 // heic2any's WASM decoder (libheif/Emscripten) only ever grows its internal
@@ -25,19 +26,31 @@ const JOB_TIMEOUT_MS = 30_000
 // each worker periodically bounds peak memory regardless of batch size.
 const RECYCLE_WORKER_AFTER_JOBS = 20
 
-interface PendingJob {
+interface QueuedJob {
+  id: number
+  file: File
+  quality: number
   resolve: (blob: Blob) => void
   reject: (err: Error) => void
+}
+
+interface ActiveJob extends QueuedJob {
   timer: ReturnType<typeof setTimeout>
   workerIndex: number
 }
 
 let workers: Worker[] = []
-let nextWorkerIndex = 0
 let nextJobId = 0
 let poolFailed = false
 let warnedAboutFallback = false
-const pending = new Map<number, PendingJob>()
+// Jobs wait here until a worker is idle. Each worker holds at most one job at
+// a time, so recycling or replacing a worker can only ever affect the single
+// job it was running - never work queued behind it. (Assigning round-robin
+// instead would let a slow worker accumulate a backlog that a recycle then
+// silently drops, stalling those photos for the full timeout.)
+const queue: QueuedJob[] = []
+const active = new Map<number, ActiveJob>()
+const busyWith: (number | null)[] = []
 const jobsCompletedByWorker: number[] = []
 
 function warnFallbackOnce(reason: string): void {
@@ -49,33 +62,39 @@ function warnFallbackOnce(reason: string): void {
   )
 }
 
-function settleJob(id: number, result: { ok: true; blob: Blob } | { ok: false; error: string }): void {
-  const job = pending.get(id)
-  if (!job) return
-  pending.delete(id)
+/** Removes a job from its worker and marks that worker idle. */
+function takeActiveJob(id: number): ActiveJob | undefined {
+  const job = active.get(id)
+  if (!job) return undefined
+  active.delete(id)
   clearTimeout(job.timer)
+  if (busyWith[job.workerIndex] === id) busyWith[job.workerIndex] = null
+  return job
+}
+
+function settleJob(id: number, result: { ok: true; blob: Blob } | { ok: false; error: string }): void {
+  const job = takeActiveJob(id)
+  if (!job) return
   if (result.ok) job.resolve(result.blob)
   else job.reject(new Error(result.error))
 
-  // Only one job is ever in flight per worker at a time (see
-  // decodeHeicInWorker's round-robin assignment, which matches
-  // HEIC_DECODE_CONCURRENCY 1:1), so it's safe to recycle right here.
+  // The worker is idle now (one job per worker), so recycling it can't drop
+  // anything else.
   const { workerIndex } = job
   jobsCompletedByWorker[workerIndex] = (jobsCompletedByWorker[workerIndex] ?? 0) + 1
   if (jobsCompletedByWorker[workerIndex] >= RECYCLE_WORKER_AFTER_JOBS) {
     replaceWorker(workerIndex)
   }
+  dispatch()
 }
 
-/** Rejects only the jobs actually assigned to this worker - a single worker
- *  dying shouldn't cancel unrelated in-flight work on the healthy ones. */
-function rejectJobsForWorker(workerIndex: number, message: string): void {
-  for (const [id, job] of pending) {
-    if (job.workerIndex !== workerIndex) continue
-    pending.delete(id)
-    clearTimeout(job.timer)
-    job.reject(new Error(message))
-  }
+/** Fails whatever job this worker is running (at most one) so its caller can
+ *  fall back, then swaps in a fresh worker. */
+function failWorker(workerIndex: number, message: string): void {
+  const id = busyWith[workerIndex]
+  if (id != null) takeActiveJob(id)?.reject(new Error(message))
+  replaceWorker(workerIndex)
+  dispatch()
 }
 
 function createWorker(index: number): Worker {
@@ -85,17 +104,16 @@ function createWorker(index: number): Worker {
     if (ok && blob) settleJob(id, { ok: true, blob })
     else settleJob(id, { ok: false, error: error ?? 'HEIC decode failed in worker' })
   }
-  worker.onerror = () => {
-    rejectJobsForWorker(index, 'HEIC decoder worker failed')
-    replaceWorker(index)
-  }
+  worker.onerror = () => failWorker(index, 'HEIC decoder worker failed')
   return worker
 }
 
-/** Assume a worker that just errored or timed out is compromised - swap in a
- *  fresh one so future jobs don't keep queuing up behind a dead one. */
+/** Assume a worker that just errored or timed out is compromised (or has
+ *  done enough jobs to need recycling) - swap in a fresh one. Callers must
+ *  have already settled any job it was running. */
 function replaceWorker(index: number): void {
   jobsCompletedByWorker[index] = 0
+  busyWith[index] = null
   try {
     workers[index]?.terminate()
   } catch {
@@ -104,7 +122,33 @@ function replaceWorker(index: number): void {
   try {
     workers[index] = createWorker(index)
   } catch {
+    // Can't make workers any more: everything still queued falls back to the
+    // main thread rather than waiting for a worker that will never come.
     poolFailed = true
+    for (const job of queue.splice(0)) job.reject(new Error('HEIC worker pool failed'))
+  }
+}
+
+function startJob(workerIndex: number, job: QueuedJob): void {
+  busyWith[workerIndex] = job.id
+  const timer = setTimeout(() => {
+    failWorker(workerIndex, 'HEIC decode timed out') // assume the worker itself is hung, not just this job
+  }, JOB_TIMEOUT_MS)
+  active.set(job.id, { ...job, timer, workerIndex })
+  try {
+    const request: HeicDecodeRequest = { id: job.id, blob: job.file, quality: job.quality }
+    workers[workerIndex].postMessage(request)
+  } catch {
+    failWorker(workerIndex, 'could not send job to HEIC worker')
+  }
+}
+
+/** Hands queued jobs to idle workers. */
+function dispatch(): void {
+  if (poolFailed) return
+  for (let i = 0; i < workers.length && queue.length > 0; i++) {
+    if (busyWith[i] != null) continue
+    startJob(i, queue.shift()!)
   }
 }
 
@@ -115,6 +159,7 @@ function ensurePool(): boolean {
     const created: Worker[] = []
     for (let i = 0; i < HEIC_DECODE_CONCURRENCY; i++) {
       created.push(createWorker(i))
+      busyWith[i] = null
     }
     workers = created
     return true
@@ -144,21 +189,10 @@ export async function decodeHeicInWorker(
     return mainThreadDecode(file, quality)
   }
 
-  const id = nextJobId++
-  const workerIndex = nextWorkerIndex
-  nextWorkerIndex = (nextWorkerIndex + 1) % workers.length
-  const worker = workers[workerIndex]
-
   try {
     return await new Promise<Blob>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id)
-        reject(new Error('HEIC decode timed out'))
-        replaceWorker(workerIndex) // assume the worker itself is hung, not just this job
-      }, JOB_TIMEOUT_MS)
-      pending.set(id, { resolve, reject, timer, workerIndex })
-      const request: HeicDecodeRequest = { id, blob: file, quality }
-      worker.postMessage(request)
+      queue.push({ id: nextJobId++, file, quality, resolve, reject })
+      dispatch()
     })
   } catch {
     warnFallbackOnce('a worker job failed')

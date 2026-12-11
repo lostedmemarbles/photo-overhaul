@@ -281,8 +281,9 @@ getting killed (observed: a ~600-photo, two-zip batch OOMing with only a
 handful of photos left). `heicWorkerPool.ts` proactively recycles each
 worker (terminate + recreate) every 20 completed jobs, bounding peak memory
 regardless of total batch size - safe to do mid-batch since each worker only
-ever has one job in flight at a time (round-robin assignment matches
-`HEIC_DECODE_CONCURRENCY` 1:1).
+ever has one job in flight at a time: jobs wait in a queue and are handed
+only to an idle worker, so recycling (or replacing a hung or crashed worker)
+can never drop work queued behind it.
 
 **The same hang/stall problem exists for hashing, separately, with its own
 separate memory issue on top.** "Check for duplicates" hashes every file via
