@@ -193,7 +193,8 @@ export function App() {
           failed: p.failed + (result.status === 'failed' ? 1 : 0),
         }))
       })
-      setIsProcessing(false)
+      // A reset or newer batch owns the overlay now - don't hide it on them.
+      if (processingToken.current === token) setIsProcessing(false)
     },
     [options],
   )
@@ -266,7 +267,8 @@ export function App() {
         failed: p.failed + (result.status === 'failed' ? 1 : 0),
       }))
     })
-    setIsProcessing(false)
+    // A reset or newer batch owns the overlay now - don't hide it on them.
+    if (processingToken.current === token) setIsProcessing(false)
   }, [options])
 
   const handleOptionsChange = useCallback((newOptions: ProcessingOptions) => {
