@@ -45,12 +45,22 @@ export function PhotoGrid({ photos, onToggleExcluded }: Props) {
               style={{ flexShrink: 0 }}
             />
           )}
-          <span
-            style={{ flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-            title={photo.originalFilename}
-          >
-            {photo.originalFilename}
-          </span>
+          {(() => {
+            // Shows the name it'll have in the zip whenever that differs -
+            // a corrected extension, or HEIC/re-encoded output saved as .jpg.
+            const label =
+              photo.outputFilename !== photo.originalFilename
+                ? `${photo.originalFilename}  ---> ${photo.outputFilename}`
+                : photo.originalFilename
+            return (
+              <span
+                style={{ flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'pre' }}
+                title={label}
+              >
+                {label}
+              </span>
+            )
+          })()}
 
           <span style={{ color: '#666', flexShrink: 0 }}>
             {photo.exifDate ?? 'Unknown date'}
