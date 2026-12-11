@@ -39,7 +39,7 @@ const FIELDS: Field[] = [
   {
     key: 'reduceQuality',
     label: 'Reduce quality to save space',
-    hint: 'Re-compresses photos at the quality level below to shrink file size. 100% leaves photos exactly as uploaded - below that only ever makes a file smaller, never bigger.',
+    hint: 'Re-compresses photos at the quality level below to shrink file size. PNGs remain unchanged. 100% leaves photos exactly as uploaded - below that only ever makes a file smaller, never bigger.',
   },
 ]
 

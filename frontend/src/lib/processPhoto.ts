@@ -185,6 +185,7 @@ async function processPhotoInner(
   const { date, source: dateSource } = resolveDate(exifDate, file.lastModified)
 
   const sourceIsHeic = format ? format === 'heic' : isHeic(file)
+  const sourceIsPng = format ? format === 'png' : file.type === 'image/png' || /\.png$/i.test(file.name)
   // 100% means "whatever quality it already had" - quality reduction only
   // ever kicks in below that, so it can only ever shrink a file, never grow one.
   const effectiveReduceQuality = options.reduceQuality && options.qualityPercent < 100
@@ -214,7 +215,10 @@ async function processPhotoInner(
         outputBlob = file
         outputIsJpeg = false
       }
-    } else {
+    } else if (!sourceIsPng) {
+      // PNGs are left alone: PNG is lossless, so there's no quality to lower,
+      // and the only smaller option - re-saving as JPEG - would turn any
+      // transparent areas black.
       const candidate = await recompressImage(outputBlob, resolveQuality(options, DEFAULT_RECOMPRESS_QUALITY))
       if (candidate.size < outputBlob.size) {
         outputBlob = candidate

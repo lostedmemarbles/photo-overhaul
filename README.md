@@ -96,8 +96,11 @@ either).
   - **100%** is treated as "exactly what was uploaded" - the photo isn't
     touched at all, not even decoded, so the output is byte-identical to the
     original (verified: same SHA-256 hash in, hash out).
-  - **Below 100%** on a plain JPEG/PNG, it re-compresses and keeps the result
+  - **Below 100%** on a plain JPEG, it re-compresses and keeps the result
     only if it's actually smaller; otherwise the original is kept untouched.
+  - **PNGs remain unchanged.** PNG is lossless, so there's no quality to
+    lower, and the only smaller option - re-saving as JPEG - would turn any
+    transparent areas black.
   - **On HEIC with "Convert HEIC" off**, quality reduction alone can still
     force a JPEG conversion (there's no way to write a smaller HEIC in-browser)
     - but JPEG sometimes loses to HEIC's more efficient compression on small
