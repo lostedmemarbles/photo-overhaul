@@ -47,6 +47,11 @@ libraries. Photos are never uploaded anywhere; nothing is stored server-side.
   bytes go into `failed-to-process/` in the download rather than being
   dropped. Hover the "failed" badge on a photo in the gallery to see the
   actual error.
+- Photos are identified by their actual contents, not their extension. A
+  file with the wrong extension (e.g. a JPEG saved as `IMG_0498.heic`, or
+  a HEIC saved as `.jpg`) is processed as what it really is and gets a
+  matching extension in the download (`IMG_0498.jpg`) - including in
+  `failed-to-process/` if it fails for some other reason.
 - Building the zip reads each file's bytes defensively: if one Blob can't be
   read (e.g. its backing data got evicted under memory pressure - see
   "A hard memory ceiling" below), it's left out and reported by name instead

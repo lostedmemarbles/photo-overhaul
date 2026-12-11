@@ -303,10 +303,15 @@ export function App() {
     try {
       // Failed photos still had a real original file - include it unprocessed
       // rather than dropping it, the same way non-photo passthrough files are.
+      // Bytes untouched, but under its corrected name if its extension was wrong.
       const failedOriginals = photos
         .filter((p) => p.status === 'failed')
-        .map((p) => sourceFiles.current.get(p.id))
-        .filter((f): f is File => f !== undefined)
+        .flatMap((p) => {
+          const f = sourceFiles.current.get(p.id)
+          if (!f) return []
+          if (p.outputFilename === f.name) return [f]
+          return [new File([f], p.outputFilename, { type: f.type, lastModified: f.lastModified })]
+        })
 
       const { blob, skipped } = await buildOrganizedZip(
         photos,

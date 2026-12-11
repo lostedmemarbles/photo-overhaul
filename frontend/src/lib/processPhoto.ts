@@ -2,6 +2,7 @@ import exifr from 'exifr'
 import heic2any from 'heic2any'
 import { resolveDate, toIsoDate } from './dates'
 import { decodeHeicInWorker } from './heicWorkerPool'
+import { filenameForFormat, type ImageFormat, sniffImageFormat, SNIFF_BYTES } from './imageTypes'
 import { resolveQuality } from './quality'
 import type { ProcessedPhoto, ProcessingOptions } from './types'
 import { withTimeout } from './withTimeout'
@@ -21,6 +22,16 @@ const DEFAULT_RECOMPRESS_QUALITY = 0.9
 function isHeic(file: File): boolean {
   const name = file.name.toLowerCase()
   return HEIC_TYPES.includes(file.type.toLowerCase()) || HEIC_EXTENSIONS.some((ext) => name.endsWith(ext))
+}
+
+/** The file's real format from its leading bytes, or null if unreadable or
+ *  unrecognized (then its name/MIME type is trusted instead). */
+async function readFormat(file: File): Promise<ImageFormat | null> {
+  try {
+    return sniffImageFormat(new Uint8Array(await file.slice(0, SNIFF_BYTES).arrayBuffer()))
+  } catch {
+    return null
+  }
 }
 
 function stripExtension(name: string): string {
@@ -134,9 +145,14 @@ export async function processPhoto(
   options: ProcessingOptions,
   needsThumbnail: boolean,
 ): Promise<ProcessPhotoResult> {
+  // Files sometimes carry the wrong extension (e.g. a JPEG saved as .heic).
+  // Going by the real bytes means such a file is processed as what it really
+  // is - instead of failing - and gets a matching extension in the zip.
+  const format = await readFormat(file)
+  const correctedName = filenameForFormat(file.name, format)
   try {
     return await withTimeout(
-      processPhotoInner(file, id, options, needsThumbnail),
+      processPhotoInner(file, id, options, needsThumbnail, format, correctedName),
       PROCESS_TIMEOUT_MS,
       'Processing timed out',
     )
@@ -144,7 +160,7 @@ export async function processPhoto(
     return {
       id,
       originalFilename: file.name,
-      outputFilename: file.name,
+      outputFilename: correctedName,
       exifDate: null,
       dateSource: null,
       status: 'failed',
@@ -162,11 +178,13 @@ async function processPhotoInner(
   id: string,
   options: ProcessingOptions,
   needsThumbnail: boolean,
+  format: ImageFormat | null,
+  correctedName: string,
 ): Promise<ProcessPhotoResult> {
   const exifDate = await extractExifDate(file)
   const { date, source: dateSource } = resolveDate(exifDate, file.lastModified)
 
-  const sourceIsHeic = isHeic(file)
+  const sourceIsHeic = format ? format === 'heic' : isHeic(file)
   // 100% means "whatever quality it already had" - quality reduction only
   // ever kicks in below that, so it can only ever shrink a file, never grow one.
   const effectiveReduceQuality = options.reduceQuality && options.qualityPercent < 100
@@ -205,7 +223,7 @@ async function processPhotoInner(
     }
   }
 
-  const outputFilename = outputIsJpeg ? `${stripExtension(file.name)}.jpg` : file.name
+  const outputFilename = outputIsJpeg ? `${stripExtension(correctedName)}.jpg` : correctedName
 
   // Thumbnails are opt-in (the caller only asks for one when this photo
   // turns out to be part of a duplicate group, where a visual comparison
