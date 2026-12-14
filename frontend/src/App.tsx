@@ -116,16 +116,25 @@ export function App() {
   // part of a duplicate group, where a visual comparison is worth it.
   const hashCounts = useRef(new Map<string, number>())
   const idToHash = useRef(new Map<string, string>())
+  // Bumped by Reset only (Cancel doesn't touch it), so work that finishes
+  // after a Reset can tell it should be dropped rather than kept.
+  const resetGeneration = useRef(0)
 
   const handleFiles = useCallback(
     async (rawFiles: File[]) => {
       if (rawFiles.length === 0) return
 
       const token = ++processingToken.current
+      const generation = resetGeneration.current
       setIsProcessing(true) // covers zip extraction too, which can take a moment for large archives
 
       const { images: files, passthrough, failedZips } = await expandZipFiles(rawFiles)
-      if (processingToken.current !== token) return
+      // Unpacking can't be interrupted, so a Cancel pressed during it only
+      // takes effect here. The upload is still added - photos as not
+      // processed, for Continue - since Cancel keeps what it didn't reach.
+      // Only a Reset since then means dropping it.
+      if (resetGeneration.current !== generation) return
+      const cancelled = processingToken.current !== token
       if (passthrough.length > 0) {
         setPassthroughFiles((prev) => [...prev, ...passthrough])
       }
@@ -133,7 +142,7 @@ export function App() {
         setFailedZipNames((prev) => [...prev, ...failedZips])
       }
       if (files.length === 0) {
-        setIsProcessing(false)
+        if (!cancelled) setIsProcessing(false)
         return
       }
 
@@ -159,6 +168,7 @@ export function App() {
       }))
       setPhotos((prev) => [...prev, ...pending])
       markStarted(ids)
+      if (cancelled) return
       setProgress({ done: 0, failed: 0, total: files.length })
 
       // Hash immediately (cheap) so duplicate badges show up before the
@@ -324,6 +334,7 @@ export function App() {
 
   const handleReset = useCallback(() => {
     processingToken.current++ // invalidate any in-flight processing loop
+    resetGeneration.current++ // and drop any upload still being unpacked
     sourceFiles.current.clear()
     hashCounts.current.clear()
     idToHash.current.clear()
