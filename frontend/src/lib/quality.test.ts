@@ -12,6 +12,10 @@ describe('resolveQuality', () => {
 
   it('clamps out-of-range percent values', () => {
     expect(resolveQuality({ reduceQuality: true, qualityPercent: 0 }, 0.9)).toBe(0.01)
-    expect(resolveQuality({ reduceQuality: true, qualityPercent: 150 }, 0.9)).toBe(1)
+  })
+
+  it('uses the fallback at 100% or more, since that means "don\'t reduce" (not "maximum quality")', () => {
+    expect(resolveQuality({ reduceQuality: true, qualityPercent: 100 }, 0.9)).toBe(0.9)
+    expect(resolveQuality({ reduceQuality: true, qualityPercent: 150 }, 0.92)).toBe(0.92)
   })
 })

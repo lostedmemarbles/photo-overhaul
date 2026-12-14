@@ -24,7 +24,7 @@ const FIELDS: Field[] = [
   {
     key: 'checkDuplicates',
     label: 'Check for duplicates',
-    hint: 'Flags likely duplicates (identical file content) in a panel for review before downloading. Checking this also checks any photos already added.',
+    hint: 'Flags likely duplicates (identical file content) in a panel for review before downloading. New uploads are checked right away; click Process to check photos already added.',
   },
   {
     key: 'convertHeic',

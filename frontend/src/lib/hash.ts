@@ -17,9 +17,9 @@ export async function sha256Hex(file: File): Promise<string> {
 
 /**
  * Same as sha256Hex, but never rejects and never hangs: a timeout or any
- * other failure resolves to null instead. Hashing runs as one big
- * Promise.all across an entire batch (see App.tsx) - without this, a single
- * stuck or failing file would block every other file's hash forever,
+ * other failure resolves to null instead. A batch's hashes run through
+ * runWithConcurrency (HASH_CONCURRENCY at a time, see App.tsx) - without
+ * this, a single stuck or failing file would block its lane forever,
  * freezing the whole batch (this exact failure mode is what caused a
  * reported stall). A file that comes back null just sits out of duplicate
  * detection; everything else in the batch still proceeds normally.
