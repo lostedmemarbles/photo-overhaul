@@ -119,6 +119,15 @@ export function App() {
   // Bumped by Reset only (Cancel doesn't touch it), so work that finishes
   // after a Reset can tell it should be dropped rather than kept.
   const resetGeneration = useRef(0)
+  // Whether auto-remove is in effect - set whenever an upload or Process
+  // applies exclusions. While it is, exclusions are re-checked as each photo
+  // finishes, since which copy should be kept depends on which processed
+  // successfully (see applyExclusions).
+  const autoRemoveInEffect = useRef(false)
+  const applyResultAndExclusions = useCallback((prev: ProcessedPhoto[], result: ProcessPhotoResult) => {
+    const next = applyResult(prev, result)
+    return autoRemoveInEffect.current ? applyExclusions(next, true) : next
+  }, [])
 
   const handleFiles = useCallback(
     async (rawFiles: File[]) => {
@@ -203,6 +212,7 @@ export function App() {
           hashCounts.current.set(hash, (hashCounts.current.get(hash) ?? 0) + 1)
         }
         if (options.autoRemoveDuplicates) {
+          autoRemoveInEffect.current = true
           setPhotos((prev) => applyExclusions(prev, true))
         }
       }
@@ -223,7 +233,7 @@ export function App() {
           (hashCounts.current.get(hashes[i]!) ?? 0) > 1
         const result = await processPhoto(file, ids[i], options, needsThumbnail)
         if (processingToken.current !== token) return // cancelled or reset - result discarded
-        setPhotos((prev) => applyResult(prev, result))
+        setPhotos((prev) => applyResultAndExclusions(prev, result))
         markFinished(ids[i])
         setProgress((p) => ({
           ...p,
@@ -234,7 +244,7 @@ export function App() {
       // A reset or newer batch owns the overlay now - don't hide it on them.
       if (processingToken.current === token) setIsProcessing(false)
     },
-    [options, markStarted, markFinished],
+    [options, markStarted, markFinished, applyResultAndExclusions],
   )
 
   // Manual, explicit re-processing (a "Process" button) instead of an
@@ -287,7 +297,9 @@ export function App() {
     // Process brings exclusions in line with the current settings: with
     // duplicate checking or auto-remove off, earlier auto-exclusions are
     // lifted. The user's own choices are kept either way.
-    setPhotos((prev) => applyExclusions(prev, options.checkDuplicates && options.autoRemoveDuplicates))
+    const autoRemove = options.checkDuplicates && options.autoRemoveDuplicates
+    autoRemoveInEffect.current = autoRemove
+    setPhotos((prev) => applyExclusions(prev, autoRemove))
 
     setProgress({ done: 0, failed: 0, total: entries.length })
     await runWithConcurrency(entries, HEIC_DECODE_CONCURRENCY, async ([id, file]) => {
@@ -302,7 +314,7 @@ export function App() {
         (hashCounts.current.get(hash) ?? 0) > 1
       const result = await processPhoto(file, id, options, needsThumbnail)
       if (processingToken.current !== token) return // cancelled or reset - result discarded
-      setPhotos((prev) => applyResult(prev, result))
+      setPhotos((prev) => applyResultAndExclusions(prev, result))
       markFinished(id)
       setProgress((p) => ({
         ...p,
@@ -312,7 +324,7 @@ export function App() {
     })
     // A reset or newer batch owns the overlay now - don't hide it on them.
     if (processingToken.current === token) setIsProcessing(false)
-  }, [options, markStarted, markFinished])
+  }, [options, markStarted, markFinished, applyResultAndExclusions])
 
   // Stops the current run where it is. Photos already finished keep their
   // new results; the rest stay in `unfinished` for Continue. Work already
@@ -335,6 +347,7 @@ export function App() {
   const handleReset = useCallback(() => {
     processingToken.current++ // invalidate any in-flight processing loop
     resetGeneration.current++ // and drop any upload still being unpacked
+    autoRemoveInEffect.current = false
     sourceFiles.current.clear()
     hashCounts.current.clear()
     idToHash.current.clear()

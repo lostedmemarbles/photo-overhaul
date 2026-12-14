@@ -83,6 +83,24 @@ describe('applyExclusions', () => {
     expect(excludedIds(applyExclusions(photos, true))).toEqual(['1', '3'])
   })
 
+  it('keeps a processed copy rather than one that failed or was never processed', () => {
+    const photos = [
+      photo({ id: '1', contentHash: 'A', status: 'pending' }), // e.g. not reached before a Cancel
+      photo({ id: '2', contentHash: 'A', status: 'done' }),
+      photo({ id: '3', contentHash: 'B', status: 'failed' }),
+      photo({ id: '4', contentHash: 'B', status: 'done' }),
+    ]
+    expect(excludedIds(applyExclusions(photos, true))).toEqual(['1', '3'])
+  })
+
+  it('falls back to the earliest copy when none has been processed yet', () => {
+    const photos = [
+      photo({ id: '1', contentHash: 'A', status: 'pending' }),
+      photo({ id: '2', contentHash: 'A', status: 'pending' }),
+    ]
+    expect(excludedIds(applyExclusions(photos, true))).toEqual(['2'])
+  })
+
   it('returns the same photo objects when nothing changes', () => {
     const photos = [photo({ id: '1', contentHash: 'A' }), photo({ id: '2', contentHash: 'B' })]
     const result = applyExclusions(photos, true)

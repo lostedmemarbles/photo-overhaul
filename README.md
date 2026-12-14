@@ -181,7 +181,9 @@ bring a specific one back into the download without having to turn
 
 Your own include/exclude choices always win: a copy you bring back stays in
 through later uploads and Process runs, and auto-remove never picks a copy
-you excluded as the one to keep. Clicking **Process** with "Check for
+you excluded as the one to keep. It also prefers a copy that was processed
+successfully, so a copy that failed or was left unprocessed by Cancel is never
+kept while the working one is excluded. Clicking **Process** with "Check for
 duplicates" or "Automatically remove duplicates" off lifts the copies
 auto-remove had excluded, while leaving the ones you excluded yourself.
 

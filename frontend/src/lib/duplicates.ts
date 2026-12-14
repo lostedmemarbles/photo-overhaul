@@ -14,8 +14,11 @@ export function findDuplicateGroups(photos: ProcessedPhoto[]): ProcessedPhoto[][
 /**
  * Works out which photos are excluded from the download. A photo the user
  * included or excluded themselves keeps that choice. For the rest: with
- * `autoRemove` on, each duplicate group keeps one copy - the earliest-added
- * one the user hasn't excluded - and the other copies are excluded; with it
+ * `autoRemove` on, each duplicate group keeps one copy and the other copies
+ * are excluded. The copy kept is the earliest-added one the user hasn't
+ * excluded that was processed successfully - only a processed photo ends up
+ * in the zip, so keeping a failed or not-yet-processed copy while excluding
+ * one that worked would leave the photo out of the download entirely. With it
  * off (or duplicate checking off), nothing is auto-excluded, so earlier
  * auto-exclusions are lifted. Returns the same photo objects where nothing
  * changed.
@@ -24,7 +27,8 @@ export function applyExclusions(photos: ProcessedPhoto[], autoRemove: boolean): 
   const autoExcluded = new Set<string>()
   if (autoRemove) {
     for (const group of findDuplicateGroups(photos)) {
-      const keeper = group.find((p) => p.userExcluded !== true) ?? group[0]
+      const candidates = group.filter((p) => p.userExcluded !== true)
+      const keeper = candidates.find((p) => p.status === 'done') ?? candidates[0] ?? group[0]
       for (const p of group) if (p !== keeper) autoExcluded.add(p.id)
     }
   }

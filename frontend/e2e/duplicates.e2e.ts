@@ -88,3 +88,36 @@ test('turning duplicate checking off and processing brings auto-removed copies b
   await expect(excludedSection(page)).toContainText('(1)')
   expect(await zipNames(page)).toEqual(['blue.jpg', 'red-copy.jpg', 'red.jpg'])
 })
+
+test('auto-remove keeps the copy that was processed, not one a Cancel left unprocessed', async ({ page }) => {
+  // Make processing red.jpg slow (its format check reads file.slice(...)),
+  // while hashing it for duplicate checking (whole-file read) stays fast -
+  // so it's matched as a duplicate but still unprocessed when Cancel lands.
+  await page.addInitScript(`
+    const slice = File.prototype.slice
+    File.prototype.slice = function (...args) {
+      const part = slice.apply(this, args)
+      if (this.name !== 'red.jpg') return part
+      const read = part.arrayBuffer.bind(part)
+      part.arrayBuffer = () => new Promise((resolve) => setTimeout(resolve, 2000)).then(read)
+      return part
+    }
+  `)
+  await page.goto('/')
+  const red = await drawJpeg(page, 'red')
+  await page.getByLabel('Check for duplicates').check()
+  await page.getByLabel('Automatically remove duplicates').check()
+
+  await page.locator('input[type="file"]').setInputFiles([jpg('red.jpg', red)])
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible()
+
+  // An identical copy is uploaded and processed: it's the one to keep.
+  await upload(page, [jpg('red-copy.jpg', red)])
+  expect(await zipNames(page)).toEqual(['red-copy.jpg'])
+
+  // Once the earlier copy is processed too, exactly one copy is downloaded.
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByAltText('Processing').waitFor({ state: 'detached' })
+  expect(await zipNames(page)).toHaveLength(1)
+})
