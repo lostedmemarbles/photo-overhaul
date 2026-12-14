@@ -52,6 +52,16 @@ libraries. Photos are never uploaded anywhere; nothing is stored server-side.
   a HEIC saved as `.jpg`) is processed as what it really is and gets a
   matching extension in the download (`IMG_0498.jpg`) - including in
   `failed-to-process/` if it fails for some other reason.
+- Photo metadata is kept. Converting, re-compressing or padding a photo
+  re-saves it through a browser canvas, which keeps only pixels, so the
+  original's EXIF (date taken, camera, GPS, exposure, lens, etc.) and XMP are
+  read from the source JPEG/HEIC and written into the new JPEG
+  (`lib/metadata.ts`). Only what re-saving made untrue is changed:
+  orientation is set upright (the pixels are already rotated), the pixel
+  dimensions are updated, and EXIF's embedded preview thumbnail is dropped.
+  The color profile isn't copied, since the canvas converts colors to sRGB.
+  `npm run test:e2e` checks this in a real browser; set
+  `PHOTO_FIXTURES_DIR` to a folder of photos to include real HEIC files.
 - Building the zip reads each file's bytes defensively: if one Blob can't be
   read (e.g. its backing data got evicted under memory pressure - see
   "A hard memory ceiling" below), it's left out and reported by name instead

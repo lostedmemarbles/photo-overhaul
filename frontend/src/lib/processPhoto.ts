@@ -3,6 +3,7 @@ import heic2any from 'heic2any'
 import { resolveDate, toIsoDate } from './dates'
 import { decodeHeicInWorker } from './heicWorkerPool'
 import { filenameForFormat, type ImageFormat, sniffImageFormat, SNIFF_BYTES } from './imageTypes'
+import { type PhotoMetadata, readSourceMetadata, withSourceMetadata } from './metadata'
 import { resolveQuality } from './quality'
 import type { ProcessedPhoto, ProcessingOptions } from './types'
 import { withTimeout } from './withTimeout'
@@ -195,20 +196,29 @@ async function processPhotoInner(
   // ever kicks in below that, so it can only ever shrink a file, never grow one.
   const effectiveReduceQuality = options.reduceQuality && options.qualityPercent < 100
 
+  // Re-encoding through a canvas drops all metadata (see metadata.ts), so
+  // every re-encoded result gets the original's EXIF/XMP put back - before
+  // any size comparison below, so those compare the files as actually saved.
+  let sourceMetadata: Promise<PhotoMetadata> | null = null
+  const restoreMetadata = async (jpeg: Blob): Promise<Blob> => {
+    sourceMetadata ??= readSourceMetadata(file, sourceIsHeic ? 'heic' : (format ?? 'jpeg'))
+    return withSourceMetadata(jpeg, await sourceMetadata).catch(() => jpeg)
+  }
+
   // Squarify and (sub-100%) quality reduction both need to rasterize HEIC
   // regardless of the convert toggle, since they have to draw onto a canvas
   // either way. Decoded once - also reused for the thumbnail below, even if
   // quality reduction later falls back to the original HEIC bytes for output.
   const needsHeicDecode = sourceIsHeic && (options.convertHeic || options.squarify || effectiveReduceQuality)
   const decodedJpeg = needsHeicDecode
-    ? await decodeHeicToJpeg(file, resolveQuality(options, DEFAULT_HEIC_QUALITY))
+    ? await restoreMetadata(await decodeHeicToJpeg(file, resolveQuality(options, DEFAULT_HEIC_QUALITY)))
     : null
 
   let outputBlob: Blob = decodedJpeg ?? file
   let outputIsJpeg = decodedJpeg !== null
 
   if (options.squarify) {
-    outputBlob = await squarifyImage(outputBlob, resolveQuality(options, DEFAULT_SQUARIFY_QUALITY))
+    outputBlob = await restoreMetadata(await squarifyImage(outputBlob, resolveQuality(options, DEFAULT_SQUARIFY_QUALITY)))
     outputIsJpeg = true
   } else if (effectiveReduceQuality) {
     if (sourceIsHeic) {
@@ -224,7 +234,9 @@ async function processPhotoInner(
       // PNGs are left alone: PNG is lossless, so there's no quality to lower,
       // and the only smaller option - re-saving as JPEG - would turn any
       // transparent areas black.
-      const candidate = await recompressImage(outputBlob, resolveQuality(options, DEFAULT_RECOMPRESS_QUALITY))
+      const candidate = await restoreMetadata(
+        await recompressImage(outputBlob, resolveQuality(options, DEFAULT_RECOMPRESS_QUALITY)),
+      )
       if (candidate.size < outputBlob.size) {
         outputBlob = candidate
         outputIsJpeg = true
