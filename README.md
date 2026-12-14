@@ -77,9 +77,22 @@ photos and options back to defaults in one click (disabled while a batch is
 processing or a zip is being built, to avoid resetting out from under
 either).
 
+While photos are processing, an overlay shows progress and a **Cancel**
+button, and the page behind it can't be clicked or reached by keyboard.
+Cancel stops the run where it is: photos already finished keep their new
+results, and the rest are kept rather than dropped. Photos from a new upload
+that were never processed are listed in the **Not processed** table and left
+out of the zip; photos a cancelled Process run didn't reach keep their
+earlier result, marked "old settings". The Not processed table also lists
+photos that failed, files that aren't photos, and zips that couldn't be
+read - hovering each status says what happens to that file in the download.
+The Process button then reads **Continue** and processes just those leftover
+photos with the current settings. It goes back to **Process** once nothing is
+left over, or after Reset.
+
 - **Organize by date** - group the gallery/zip by date, nested to the folder
-  depth you pick (Year / Month / Day). If off, the gallery is a flat grid
-  and the zip is flat too.
+  depth you pick (Year / Month / Day), shown as heading rows in the photo
+  table. If off, the table and the zip are both flat.
 - **Convert HEIC to JPEG** - off leaves HEIC files untouched in the export.
   On its own (without "Reduce quality"), this always produces a JPEG at a
   fixed quality regardless of size - and since HEIC/HEVC compresses more
@@ -200,8 +213,9 @@ to provision.
 
 ## Performance: thumbnails are opt-in, not automatic
 
-The gallery ([frontend/src/components/PhotoGrid.tsx](frontend/src/components/PhotoGrid.tsx))
-is deliberately text-only: filename, date, file size, and a "converted"/
+The gallery ([frontend/src/components/PhotoTable.tsx](frontend/src/components/PhotoTable.tsx))
+is a scrollable table (so a big batch scrolls inside it instead of making
+the page endlessly long), deliberately text-only: filename, date, file size, and a "converted"/
 "unchanged" badge (with the before/after size and percent change, when
 processing actually touched the bytes) - no image. Decoding a photo just to
 render a preview was the single biggest cost in the whole pipeline (see

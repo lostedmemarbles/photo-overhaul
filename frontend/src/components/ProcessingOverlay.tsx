@@ -4,9 +4,12 @@ interface Props {
   doneCount: number
   failedCount: number
   total: number
+  // Stops the run; photos it didn't reach are kept and can be finished later
+  // with Continue.
+  onCancel: () => void
 }
 
-export function ProcessingOverlay({ doneCount, failedCount, total }: Props) {
+export function ProcessingOverlay({ doneCount, failedCount, total, onCancel }: Props) {
   const settled = doneCount + failedCount
   const percent = total > 0 ? Math.round((settled / total) * 100) : 0
 
@@ -20,6 +23,7 @@ export function ProcessingOverlay({ doneCount, failedCount, total }: Props) {
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 1000,
+        cursor: 'wait',
       }}
     >
       <style>
@@ -75,6 +79,10 @@ export function ProcessingOverlay({ doneCount, failedCount, total }: Props) {
             }}
           />
         </div>
+        {/* autoFocus: the page behind is inert, so this is the one control to land on. */}
+        <button onClick={onCancel} autoFocus style={{ marginTop: '1rem', cursor: 'pointer' }}>
+          Cancel
+        </button>
       </div>
     </div>
   )

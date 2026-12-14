@@ -17,6 +17,7 @@ function photo(overrides: Partial<ProcessedPhoto>): ProcessedPhoto {
     excluded: false,
     originalSize: 1000,
     converted: false,
+    extensionFix: null,
     ...overrides,
   }
 }

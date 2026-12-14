@@ -1,8 +1,7 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
-import { DateGroups } from './components/DateGroup'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DuplicatesPanel } from './components/DuplicatesPanel'
 import { OptionsPanel } from './components/OptionsPanel'
-import { PhotoGrid } from './components/PhotoGrid'
+import { type OtherFile, PhotoTable } from './components/PhotoTable'
 import { ProcessingOverlay } from './components/ProcessingOverlay'
 import { UploadDropzone } from './components/UploadDropzone'
 import { buildOrganizedZip, FAILED_FOLDER, PASSTHROUGH_FOLDER } from './lib/buildZip'
@@ -84,7 +83,34 @@ export function App() {
   // a passthrough attempt would just fail identically at zip-build time.
   const [failedZipNames, setFailedZipNames] = useState<string[]>([])
   const processingToken = useRef(0)
+  // The page behind the processing overlay. The overlay only covers it
+  // visually - without `inert`, Tab/Enter could still reach Download (a
+  // partial zip, missing every photo not yet processed), the options, etc.
+  // Set via the DOM because React 18 doesn't support `inert` as a prop.
+  const pageContent = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (pageContent.current) pageContent.current.inert = isProcessing
+  }, [isProcessing])
   const sourceFiles = useRef(new Map<string, File>())
+  // Photos a run has started on but not finished. Empty except after Cancel,
+  // when it holds what the cancelled run didn't reach - that's what turns
+  // the Process button into Continue, and what Continue then processes.
+  const [unfinished, setUnfinished] = useState<ReadonlySet<string>>(() => new Set())
+  const unfinishedRef = useRef(unfinished)
+  useEffect(() => {
+    unfinishedRef.current = unfinished
+  }, [unfinished])
+  const markStarted = useCallback((ids: string[]) => {
+    setUnfinished((prev) => new Set([...prev, ...ids]))
+  }, [])
+  const markFinished = useCallback((id: string) => {
+    setUnfinished((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+  }, [])
   // Track content-hash duplicate counts across the whole session so a photo
   // only gets a (relatively expensive) thumbnail decode when it's actually
   // part of a duplicate group, where a visual comparison is worth it.
@@ -128,8 +154,10 @@ export function App() {
         excluded: false,
         originalSize: file.size,
         converted: false,
+        extensionFix: null,
       }))
       setPhotos((prev) => [...prev, ...pending])
+      markStarted(ids)
       setProgress({ done: 0, failed: 0, total: files.length })
 
       // Hash immediately (cheap) so duplicate badges show up before the
@@ -145,6 +173,7 @@ export function App() {
       const hashes: Array<string | null> = files.map(() => null)
       if (options.checkDuplicates) {
         await runWithConcurrency(files, HASH_CONCURRENCY, async (file, i) => {
+          if (processingToken.current !== token) return // cancelled
           hashes[i] = await sha256HexSafe(file)
         })
       }
@@ -185,8 +214,9 @@ export function App() {
           hashes[i] !== null &&
           (hashCounts.current.get(hashes[i]!) ?? 0) > 1
         const result = await processPhoto(file, ids[i], options, needsThumbnail)
-        if (processingToken.current !== token) return // a newer batch superseded this one
+        if (processingToken.current !== token) return // cancelled or reset - result discarded
         setPhotos((prev) => applyResult(prev, result))
+        markFinished(ids[i])
         setProgress((p) => ({
           ...p,
           done: p.done + (result.status === 'done' ? 1 : 0),
@@ -196,7 +226,7 @@ export function App() {
       // A reset or newer batch owns the overlay now - don't hide it on them.
       if (processingToken.current === token) setIsProcessing(false)
     },
-    [options],
+    [options, markStarted, markFinished],
   )
 
   // Manual, explicit re-processing (a "Process" button) instead of an
@@ -207,13 +237,18 @@ export function App() {
   // anything not yet hashed (covers "Check for duplicates" having been off
   // before, or new files landed while it was off), then reprocesses
   // everything so duplicate-group thumbnails and output options are both
-  // brought up to date together.
+  // brought up to date together. After a Cancel, the same button reads
+  // "Continue" and runs only on the photos the cancelled run didn't reach.
   const handleProcess = useCallback(async () => {
-    const entries = [...sourceFiles.current.entries()]
+    const continuing = unfinishedRef.current.size > 0
+    const entries = [...sourceFiles.current.entries()].filter(
+      ([id]) => !continuing || unfinishedRef.current.has(id),
+    )
     if (entries.length === 0) return
 
     const token = ++processingToken.current
     setIsProcessing(true)
+    markStarted(entries.map(([id]) => id))
 
     if (options.checkDuplicates) {
       const unhashed = entries.filter(([id]) => !idToHash.current.has(id))
@@ -222,6 +257,7 @@ export function App() {
         // see the comment on the same call in handleFiles above.
         const hashes: Array<string | null> = unhashed.map(() => null)
         await runWithConcurrency(unhashed, HASH_CONCURRENCY, async ([, file], i) => {
+          if (processingToken.current !== token) return // cancelled
           hashes[i] = await sha256HexSafe(file)
         })
         if (processingToken.current !== token) return
@@ -259,8 +295,9 @@ export function App() {
         hash !== undefined &&
         (hashCounts.current.get(hash) ?? 0) > 1
       const result = await processPhoto(file, id, options, needsThumbnail)
-      if (processingToken.current !== token) return
+      if (processingToken.current !== token) return // cancelled or reset - result discarded
       setPhotos((prev) => applyResult(prev, result))
+      markFinished(id)
       setProgress((p) => ({
         ...p,
         done: p.done + (result.status === 'done' ? 1 : 0),
@@ -269,7 +306,16 @@ export function App() {
     })
     // A reset or newer batch owns the overlay now - don't hide it on them.
     if (processingToken.current === token) setIsProcessing(false)
-  }, [options])
+  }, [options, markStarted, markFinished])
+
+  // Stops the current run where it is. Photos already finished keep their
+  // new results; the rest stay in `unfinished` for Continue. Work already
+  // in flight (at most a few photos) finishes in the background but its
+  // results are discarded, since the token no longer matches.
+  const handleCancel = useCallback(() => {
+    processingToken.current++
+    setIsProcessing(false)
+  }, [])
 
   const handleOptionsChange = useCallback((newOptions: ProcessingOptions) => {
     setOptions(newOptions)
@@ -284,6 +330,7 @@ export function App() {
     sourceFiles.current.clear()
     hashCounts.current.clear()
     idToHash.current.clear()
+    setUnfinished(new Set())
     setPhotos((prev) => {
       for (const p of prev) if (p.thumbnailUrl) URL.revokeObjectURL(p.thumbnailUrl)
       return []
@@ -367,10 +414,19 @@ export function App() {
   const donePhotos = photos.filter((p) => p.status === 'done')
   const includedPhotos = donePhotos.filter((p) => !p.excluded)
   const includedCount = includedPhotos.length
-  // Excluded (duplicate) photos get their own section at the bottom instead
-  // of showing dimmed inline, so the main list only shows what's actually
-  // going in the download.
-  const visiblePhotos = photos.filter((p) => !p.excluded)
+  // The main list shows only successfully processed photos. Everything that
+  // wasn't processed - cancelled before it was reached, failed, not a photo
+  // at all, or an unreadable zip - goes in the Not processed table, each with
+  // a status saying what happens to it in the download. Excluded duplicates
+  // get their own section too.
+  const isUnprocessed = (p: ProcessedPhoto) => p.status !== 'done'
+  const visiblePhotos = photos.filter((p) => !p.excluded && !isUnprocessed(p))
+  const unprocessedPhotos = photos.filter((p) => !p.excluded && isUnprocessed(p))
+  const otherFiles: OtherFile[] = [
+    ...passthroughFiles.map((f) => ({ name: f.name, size: f.size, kind: 'not-a-photo' as const })),
+    ...failedZipNames.map((name) => ({ name, size: null, kind: 'unreadable-zip' as const })),
+  ]
+  const notProcessedCount = unprocessedPhotos.length + otherFiles.length
   const excludedPhotos = photos.filter((p) => p.excluded)
 
   // "Before" is a fixed baseline: every photo that was actually uploaded and
@@ -386,10 +442,19 @@ export function App() {
     : null
 
   return (
-    <div style={{ maxWidth: 960, margin: '0 auto', padding: '1.5rem', cursor: isProcessing ? 'wait' : 'default' }}>
-      {isProcessing && (
-        <ProcessingOverlay doneCount={progress.done} failedCount={progress.failed} total={progress.total} />
-      )}
+    <>
+    {isProcessing && (
+      <ProcessingOverlay
+        doneCount={progress.done}
+        failedCount={progress.failed}
+        total={progress.total}
+        onCancel={handleCancel}
+      />
+    )}
+    <div
+      ref={pageContent}
+      style={{ maxWidth: 960, margin: '0 auto', padding: '1.5rem', cursor: isProcessing ? 'wait' : 'default' }}
+    >
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
         <div>
           <h1 style={{ marginBottom: 0 }}>Photo Organizer</h1>
@@ -399,11 +464,13 @@ export function App() {
         </div>
         <button
           onClick={handleReset}
-          disabled={!canReset || isZipping}
+          disabled={!canReset || isZipping || isProcessing}
           title={
             isZipping
               ? 'Wait for the zip to finish building before resetting'
-              : 'Remove all photos and reset options to their defaults'
+              : isProcessing
+                ? 'Wait for processing to finish before resetting'
+                : 'Remove all photos and reset options to their defaults'
           }
         >
           Reset
@@ -418,6 +485,7 @@ export function App() {
             onProcess={handleProcess}
             canProcess={photos.length > 0 && !isProcessing && !isZipping}
             isProcessing={isProcessing}
+            remainingCount={unfinished.size}
           />
         </div>
 
@@ -431,7 +499,7 @@ export function App() {
           </p>
         )}
 
-        {(photos.length > 0 || passthroughFiles.length > 0) && (
+        {(photos.length > 0 || otherFiles.length > 0) && (
           <div style={{ marginTop: '1.5rem' }}>
             <DuplicatesPanel groups={duplicateGroups} onToggleExcluded={toggleExcluded} />
 
@@ -479,24 +547,35 @@ export function App() {
                 Total size: {formatSizeComparison(sizeComparison)}
               </p>
             )}
-            {visiblePhotos.length > 0 &&
-              (options.sortByDate ? (
-                <DateGroups photos={visiblePhotos} granularity={options.dateGranularity} />
-              ) : (
-                <PhotoGrid photos={visiblePhotos} />
-              ))}
+            {visiblePhotos.length > 0 && (
+              <PhotoTable
+                photos={visiblePhotos}
+                groupBy={options.sortByDate ? options.dateGranularity : undefined}
+                staleIds={isProcessing ? undefined : unfinished}
+              />
+            )}
+
+            {notProcessedCount > 0 && (
+              <div style={{ marginTop: '2rem' }}>
+                <h3 style={{ fontSize: '0.9rem', color: '#666', marginBottom: '0.5rem' }}>
+                  Not processed ({notProcessedCount}) - hover a status to see what happens to it in the download
+                </h3>
+                <PhotoTable photos={unprocessedPhotos} otherFiles={otherFiles} />
+              </div>
+            )}
 
             {excludedPhotos.length > 0 && (
               <div style={{ marginTop: '2rem' }}>
                 <h3 style={{ fontSize: '0.9rem', color: '#666', marginBottom: '0.5rem' }}>
                   Excluded duplicates ({excludedPhotos.length}) - not included in the download
                 </h3>
-                <PhotoGrid photos={excludedPhotos} onToggleExcluded={toggleExcluded} />
+                <PhotoTable photos={excludedPhotos} onToggleExcluded={toggleExcluded} />
               </div>
             )}
           </div>
         )}
       </main>
     </div>
+    </>
   )
 }

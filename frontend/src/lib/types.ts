@@ -36,4 +36,8 @@ export interface ProcessedPhoto {
   excluded: boolean // true if the user (or auto-dedupe) chose to leave this out of the download
   originalSize: number // bytes of the original uploaded file, for the before/after size comparison
   converted: boolean // true if processing actually replaced the original bytes (HEIC decode, squarify, or a smaller recompress) - false means outputBlob is the untouched original
+  // Set when the file's extension didn't match its real format and was
+  // corrected (e.g. a JPEG named .heic): the extension it had, and the one
+  // matching its contents. Shown in the status column.
+  extensionFix: { from: string; to: string } | null
 }

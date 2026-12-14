@@ -49,12 +49,16 @@ export function OptionsPanel({
   onProcess,
   canProcess,
   isProcessing,
+  remainingCount,
 }: {
   options: ProcessingOptions
   onChange: (options: ProcessingOptions) => void
   onProcess: () => void
   canProcess: boolean
   isProcessing: boolean
+  // Photos a cancelled run didn't reach. While there are any, the button
+  // reads "Continue" and finishes just those.
+  remainingCount: number
 }) {
   return (
     <fieldset style={{ border: '1px solid #ddd', borderRadius: 8, padding: '0.75rem 1rem' }}>
@@ -137,11 +141,21 @@ export function OptionsPanel({
       ))}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '0.6rem' }}>
-        <button onClick={onProcess} disabled={!canProcess || isProcessing} title="Apply these settings to any photos you've already added">
-          {isProcessing ? 'Processing…' : 'Process'}
+        <button
+          onClick={onProcess}
+          disabled={!canProcess || isProcessing}
+          title={
+            remainingCount > 0
+              ? 'Finish processing the photos the cancelled run didn\'t reach'
+              : "Apply these settings to any photos you've already added"
+          }
+        >
+          {isProcessing ? 'Processing…' : remainingCount > 0 ? 'Continue' : 'Process'}
         </button>
         <p style={{ fontSize: '0.75rem', color: '#888', margin: 0 }}>
-          New uploads always use the current settings. Click Process to apply changes to photos already added.
+          {remainingCount > 0
+            ? `Processing was cancelled. Click Continue to finish the remaining ${remainingCount} photo${remainingCount === 1 ? '' : 's'} with the current settings.`
+            : 'New uploads always use the current settings. Click Process to apply changes to photos already added.'}
         </p>
       </div>
     </fieldset>

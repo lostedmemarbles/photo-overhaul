@@ -150,9 +150,12 @@ export async function processPhoto(
   // is - instead of failing - and gets a matching extension in the zip.
   const format = await readFormat(file)
   const correctedName = filenameForFormat(file.name, format)
+  const extensionOf = (name: string) => name.match(/\.[^./\\]+$/)?.[0] ?? ''
+  const extensionFix =
+    correctedName !== file.name ? { from: extensionOf(file.name), to: extensionOf(correctedName) } : null
   try {
     return await withTimeout(
-      processPhotoInner(file, id, options, needsThumbnail, format, correctedName),
+      processPhotoInner(file, id, options, needsThumbnail, format, correctedName, extensionFix),
       PROCESS_TIMEOUT_MS,
       'Processing timed out',
     )
@@ -169,6 +172,7 @@ export async function processPhoto(
       outputBlob: null,
       originalSize: file.size,
       converted: false,
+      extensionFix,
     }
   }
 }
@@ -180,6 +184,7 @@ async function processPhotoInner(
   needsThumbnail: boolean,
   format: ImageFormat | null,
   correctedName: string,
+  extensionFix: ProcessPhotoResult['extensionFix'],
 ): Promise<ProcessPhotoResult> {
   const exifDate = await extractExifDate(file)
   const { date, source: dateSource } = resolveDate(exifDate, file.lastModified)
@@ -257,5 +262,6 @@ async function processPhotoInner(
     // (HEIC decode, squarify, a smaller recompress) reassigns outputBlob to
     // a new Blob, so this is a precise signal rather than a size guess.
     converted: outputBlob !== file,
+    extensionFix,
   }
 }
