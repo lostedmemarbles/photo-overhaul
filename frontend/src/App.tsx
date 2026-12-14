@@ -6,7 +6,7 @@ import { ProcessingOverlay } from './components/ProcessingOverlay'
 import { UploadDropzone } from './components/UploadDropzone'
 import { buildOrganizedZip, FAILED_FOLDER, PASSTHROUGH_FOLDER } from './lib/buildZip'
 import { runWithConcurrency } from './lib/concurrency'
-import { findDuplicateGroups, idsToAutoExclude } from './lib/duplicates'
+import { applyExclusions, findDuplicateGroups } from './lib/duplicates'
 import { expandZipFiles } from './lib/expandZips'
 import { HEIC_DECODE_CONCURRENCY } from './lib/heicWorkerPool'
 import { compareSizes, formatSizeComparison } from './lib/formatSize'
@@ -54,7 +54,7 @@ function applyResult(photos: ProcessedPhoto[], result: ProcessPhotoResult): Proc
     if (p.thumbnailUrl && p.thumbnailUrl !== result.thumbnailUrl) {
       URL.revokeObjectURL(p.thumbnailUrl)
     }
-    return { ...result, contentHash: p.contentHash, excluded: p.excluded }
+    return { ...result, contentHash: p.contentHash, excluded: p.excluded, userExcluded: p.userExcluded }
   })
 }
 
@@ -152,6 +152,7 @@ export function App() {
         outputBlob: null,
         contentHash: null,
         excluded: false,
+        userExcluded: null,
         originalSize: file.size,
         converted: false,
         extensionFix: null,
@@ -192,10 +193,7 @@ export function App() {
           hashCounts.current.set(hash, (hashCounts.current.get(hash) ?? 0) + 1)
         }
         if (options.autoRemoveDuplicates) {
-          setPhotos((prev) => {
-            const toExclude = idsToAutoExclude(findDuplicateGroups(prev))
-            return prev.map((p) => (toExclude.has(p.id) ? { ...p, excluded: true } : p))
-          })
+          setPhotos((prev) => applyExclusions(prev, true))
         }
       }
 
@@ -275,13 +273,11 @@ export function App() {
           }),
         )
       }
-      if (options.autoRemoveDuplicates) {
-        setPhotos((prev) => {
-          const toExclude = idsToAutoExclude(findDuplicateGroups(prev))
-          return prev.map((p) => (toExclude.has(p.id) ? { ...p, excluded: true } : p))
-        })
-      }
     }
+    // Process brings exclusions in line with the current settings: with
+    // duplicate checking or auto-remove off, earlier auto-exclusions are
+    // lifted. The user's own choices are kept either way.
+    setPhotos((prev) => applyExclusions(prev, options.checkDuplicates && options.autoRemoveDuplicates))
 
     setProgress({ done: 0, failed: 0, total: entries.length })
     await runWithConcurrency(entries, HEIC_DECODE_CONCURRENCY, async ([id, file]) => {
@@ -322,7 +318,8 @@ export function App() {
   }, [])
 
   const toggleExcluded = useCallback((id: string) => {
-    setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, excluded: !p.excluded } : p)))
+    // Recorded as the user's own choice, so auto-remove never overrides it.
+    setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, excluded: !p.excluded, userExcluded: !p.excluded } : p)))
   }, [])
 
   const handleReset = useCallback(() => {

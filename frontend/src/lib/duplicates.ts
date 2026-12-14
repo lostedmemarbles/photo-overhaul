@@ -11,7 +11,25 @@ export function findDuplicateGroups(photos: ProcessedPhoto[]): ProcessedPhoto[][
   return [...byHash.values()].filter((group) => group.length > 1)
 }
 
-/** IDs to exclude if auto-dedupe keeps only the first (earliest-added) copy in each group. */
-export function idsToAutoExclude(groups: ProcessedPhoto[][]): Set<string> {
-  return new Set(groups.flatMap((group) => group.slice(1).map((p) => p.id)))
+/**
+ * Works out which photos are excluded from the download. A photo the user
+ * included or excluded themselves keeps that choice. For the rest: with
+ * `autoRemove` on, each duplicate group keeps one copy - the earliest-added
+ * one the user hasn't excluded - and the other copies are excluded; with it
+ * off (or duplicate checking off), nothing is auto-excluded, so earlier
+ * auto-exclusions are lifted. Returns the same photo objects where nothing
+ * changed.
+ */
+export function applyExclusions(photos: ProcessedPhoto[], autoRemove: boolean): ProcessedPhoto[] {
+  const autoExcluded = new Set<string>()
+  if (autoRemove) {
+    for (const group of findDuplicateGroups(photos)) {
+      const keeper = group.find((p) => p.userExcluded !== true) ?? group[0]
+      for (const p of group) if (p !== keeper) autoExcluded.add(p.id)
+    }
+  }
+  return photos.map((p) => {
+    const excluded = p.userExcluded ?? autoExcluded.has(p.id)
+    return excluded === p.excluded ? p : { ...p, excluded }
+  })
 }

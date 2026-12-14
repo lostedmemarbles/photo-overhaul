@@ -34,6 +34,10 @@ export interface ProcessedPhoto {
   outputBlob: Blob | null
   contentHash: string | null // SHA-256 of the original file's raw bytes, for exact-duplicate detection
   excluded: boolean // true if the user (or auto-dedupe) chose to leave this out of the download
+  // The user's own include/exclude choice, if they made one (null = never
+  // touched). It always wins over "Automatically remove duplicates", which
+  // only decides for photos left at null.
+  userExcluded: boolean | null
   originalSize: number // bytes of the original uploaded file, for the before/after size comparison
   converted: boolean // true if processing actually replaced the original bytes (HEIC decode, squarify, or a smaller recompress) - false means outputBlob is the untouched original
   // Set when the file's extension didn't match its real format and was

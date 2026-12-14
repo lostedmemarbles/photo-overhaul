@@ -1,0 +1,90 @@
+import { expect, test, type Page } from '@playwright/test'
+import fs from 'node:fs'
+import JSZip from 'jszip'
+
+// Your own include/exclude choices on duplicates must stick, and turning
+// duplicate checking off must bring back what auto-remove had excluded.
+
+async function drawJpeg(page: Page, color: string): Promise<Buffer> {
+  const bytes = await page.evaluate(async (color) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 40
+    canvas.height = 20
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, 40, 20)
+    const blob = await new Promise<Blob>((r) => canvas.toBlob((b) => r(b!), 'image/jpeg'))
+    return [...new Uint8Array(await blob.arrayBuffer())]
+  }, color)
+  return Buffer.from(bytes)
+}
+
+const jpg = (name: string, buffer: Buffer) => ({ name, mimeType: 'image/jpeg', buffer })
+
+async function upload(page: Page, files: ReturnType<typeof jpg>[]) {
+  await page.locator('input[type="file"]').setInputFiles(files)
+  await page.getByAltText('Processing').waitFor({ state: 'detached' })
+}
+
+async function processAgain(page: Page) {
+  await page.getByRole('button', { name: 'Process', exact: true }).click()
+  await page.getByAltText('Processing').waitFor({ state: 'detached' })
+}
+
+async function zipNames(page: Page): Promise<string[]> {
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download organized zip' }).click(),
+  ])
+  const zip = await JSZip.loadAsync(fs.readFileSync(await download.path()))
+  return Object.values(zip.files)
+    .filter((e) => !e.dir)
+    .map((e) => e.name)
+    .sort()
+}
+
+const excludedSection = (page: Page) => page.getByRole('heading', { name: /Excluded duplicates/ })
+
+test('a duplicate you bring back stays in, through more uploads and Process', async ({ page }) => {
+  await page.goto('/')
+  const red = await drawJpeg(page, 'red')
+  const blue = await drawJpeg(page, 'blue')
+  await page.getByLabel('Check for duplicates').check()
+  await page.getByLabel('Automatically remove duplicates').check()
+
+  await upload(page, [jpg('red.jpg', red), jpg('red-copy.jpg', red)])
+  await expect(excludedSection(page)).toContainText('(1)')
+
+  // Bring the copy back. (click, not check(): the row leaves the Excluded table as soon as it's ticked)
+  await page.getByRole('checkbox', { name: 'Include red-copy.jpg in the download' }).click()
+  await expect(excludedSection(page)).toHaveCount(0)
+
+  await upload(page, [jpg('blue.jpg', blue)])
+  await expect(excludedSection(page)).toHaveCount(0)
+  await processAgain(page)
+  await expect(excludedSection(page)).toHaveCount(0)
+  expect(await zipNames(page)).toEqual(['blue.jpg', 'red-copy.jpg', 'red.jpg'])
+})
+
+test('turning duplicate checking off and processing brings auto-removed copies back, but not ones you excluded', async ({ page }) => {
+  await page.goto('/')
+  const red = await drawJpeg(page, 'red')
+  const blue = await drawJpeg(page, 'blue')
+  await page.getByLabel('Check for duplicates').check()
+
+  // Review duplicates by hand first: exclude blue-copy yourself in the duplicates panel.
+  await upload(page, [jpg('red.jpg', red), jpg('red-copy.jpg', red), jpg('blue.jpg', blue), jpg('blue-copy.jpg', blue)])
+  await page.locator('label', { hasText: 'blue-copy.jpg' }).locator('input[type="checkbox"]').uncheck()
+  await expect(excludedSection(page)).toContainText('(1)')
+
+  // Then let auto-remove handle the rest: it excludes red-copy.
+  await page.getByLabel('Automatically remove duplicates').check()
+  await processAgain(page)
+  await expect(excludedSection(page)).toContainText('(2)')
+
+  // Turn duplicate checking off: red-copy (auto-removed) comes back, blue-copy (your choice) stays out.
+  await page.getByLabel('Check for duplicates').uncheck()
+  await processAgain(page)
+  await expect(excludedSection(page)).toContainText('(1)')
+  expect(await zipNames(page)).toEqual(['blue.jpg', 'red-copy.jpg', 'red.jpg'])
+})

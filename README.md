@@ -179,6 +179,12 @@ the bottom of the list - with its own checkbox per photo, so you can still
 bring a specific one back into the download without having to turn
 "Automatically remove duplicates" off first.
 
+Your own include/exclude choices always win: a copy you bring back stays in
+through later uploads and Process runs, and auto-remove never picks a copy
+you excluded as the one to keep. Clicking **Process** with "Check for
+duplicates" or "Automatically remove duplicates" off lifts the copies
+auto-remove had excluded, while leaving the ones you excluded yourself.
+
 See [frontend/src/lib/processPhoto.ts](frontend/src/lib/processPhoto.ts) for
 the per-photo pipeline and [frontend/src/lib/buildZip.ts](frontend/src/lib/buildZip.ts)
 for the zip layout.

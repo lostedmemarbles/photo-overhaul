@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findDuplicateGroups, idsToAutoExclude } from './duplicates'
+import { applyExclusions, findDuplicateGroups } from './duplicates'
 import type { ProcessedPhoto } from './types'
 
 function photo(overrides: Partial<ProcessedPhoto>): ProcessedPhoto {
@@ -15,6 +15,7 @@ function photo(overrides: Partial<ProcessedPhoto>): ProcessedPhoto {
     outputBlob: null,
     contentHash: null,
     excluded: false,
+    userExcluded: null,
     originalSize: 1000,
     converted: false,
     extensionFix: null,
@@ -40,12 +41,52 @@ describe('findDuplicateGroups', () => {
   })
 })
 
-describe('idsToAutoExclude', () => {
-  it('keeps the first photo in each group and excludes the rest', () => {
-    const groups = [
-      [photo({ id: '1' }), photo({ id: '2' }), photo({ id: '3' })],
-      [photo({ id: '4' }), photo({ id: '5' })],
+describe('applyExclusions', () => {
+  const excludedIds = (photos: ProcessedPhoto[]) => photos.filter((p) => p.excluded).map((p) => p.id)
+
+  it('with auto-remove on, keeps the first copy in each group and excludes the rest', () => {
+    const photos = [
+      photo({ id: '1', contentHash: 'A' }),
+      photo({ id: '2', contentHash: 'A' }),
+      photo({ id: '3', contentHash: 'A' }),
+      photo({ id: '4', contentHash: 'B' }),
+      photo({ id: '5', contentHash: 'B' }),
+      photo({ id: '6', contentHash: 'C' }),
     ]
-    expect(idsToAutoExclude(groups)).toEqual(new Set(['2', '3', '5']))
+    expect(excludedIds(applyExclusions(photos, true))).toEqual(['2', '3', '5'])
+  })
+
+  it("never re-excludes a copy the user brought back (the next upload/Process used to undo it)", () => {
+    const photos = [
+      photo({ id: '1', contentHash: 'A' }),
+      photo({ id: '2', contentHash: 'A', excluded: false, userExcluded: false }),
+    ]
+    expect(excludedIds(applyExclusions(photos, true))).toEqual([])
+  })
+
+  it('with auto-remove off, lifts earlier auto-exclusions but keeps the user\'s own', () => {
+    const photos = [
+      photo({ id: '1', contentHash: 'A' }),
+      photo({ id: '2', contentHash: 'A', excluded: true }), // auto-excluded earlier
+      photo({ id: '3', contentHash: 'B' }),
+      photo({ id: '4', contentHash: 'B', excluded: true, userExcluded: true }), // the user's choice
+    ]
+    expect(excludedIds(applyExclusions(photos, false))).toEqual(['4'])
+  })
+
+  it('keeps a copy the user did not exclude, so a group is never wiped out by auto-remove', () => {
+    const photos = [
+      photo({ id: '1', contentHash: 'A', excluded: true, userExcluded: true }),
+      photo({ id: '2', contentHash: 'A' }),
+      photo({ id: '3', contentHash: 'A' }),
+    ]
+    expect(excludedIds(applyExclusions(photos, true))).toEqual(['1', '3'])
+  })
+
+  it('returns the same photo objects when nothing changes', () => {
+    const photos = [photo({ id: '1', contentHash: 'A' }), photo({ id: '2', contentHash: 'B' })]
+    const result = applyExclusions(photos, true)
+    expect(result[0]).toBe(photos[0])
+    expect(result[1]).toBe(photos[1])
   })
 })

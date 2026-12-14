@@ -15,6 +15,7 @@ function photo(overrides: Partial<ProcessedPhoto>): ProcessedPhoto {
     outputBlob: null,
     contentHash: null,
     excluded: false,
+    userExcluded: null,
     originalSize: 1000,
     converted: false,
     extensionFix: null,

@@ -8,9 +8,9 @@ import { resolveQuality } from './quality'
 import type { ProcessedPhoto, ProcessingOptions } from './types'
 import { withTimeout } from './withTimeout'
 
-// contentHash/excluded are managed by the caller (App.tsx), which computes
+// contentHash/excluded/userExcluded are managed by the caller (App.tsx), which computes
 // the hash up front for instant duplicate detection and owns exclusion state.
-export type ProcessPhotoResult = Omit<ProcessedPhoto, 'contentHash' | 'excluded'>
+export type ProcessPhotoResult = Omit<ProcessedPhoto, 'contentHash' | 'excluded' | 'userExcluded'>
 
 const HEIC_EXTENSIONS = ['.heic', '.heif']
 const HEIC_TYPES = ['image/heic', 'image/heif']
