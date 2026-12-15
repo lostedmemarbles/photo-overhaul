@@ -333,7 +333,7 @@ export function App() {
       // rather than dropping it, the same way non-photo passthrough files are.
       // Bytes untouched, but under its corrected name if its extension was wrong.
       const failedOriginals = photos
-        .filter((p) => p.status === 'failed')
+        .filter((p) => p.status === 'failed' && !p.excluded) // an excluded duplicate stays out, failed or not
         .flatMap((p) => {
           const f = sourceFiles.current.get(p.id)
           if (!f) return []
@@ -390,6 +390,8 @@ export function App() {
   )
   const doneCount = photos.filter((p) => p.status === 'done').length
   const failedCount = photos.filter((p) => p.status === 'failed').length
+  // Failed photos that go into failed-to-process/ - not ones excluded as duplicates.
+  const includedFailedCount = photos.filter((p) => p.status === 'failed' && !p.excluded).length
   const donePhotos = photos.filter((p) => p.status === 'done')
   const includedPhotos = donePhotos.filter((p) => !p.excluded)
   const includedCount = includedPhotos.length
@@ -499,16 +501,16 @@ export function App() {
                   photos) will be included as-is in {PASSTHROUGH_FOLDER}/
                 </p>
               )}
-              {failedCount > 0 && (
+              {includedFailedCount > 0 && (
                 <p style={{ margin: 0, color: '#666' }}>
-                  + {failedCount} file{failedCount === 1 ? '' : 's'} that failed to process will be included
+                  + {includedFailedCount} file{includedFailedCount === 1 ? '' : 's'} that failed to process will be included
                   unprocessed in {FAILED_FOLDER}/
                 </p>
               )}
               <button
                 onClick={handleDownload}
                 disabled={
-                  (includedCount === 0 && passthroughFiles.length === 0 && failedCount === 0) || isZipping
+                  (includedCount === 0 && passthroughFiles.length === 0 && includedFailedCount === 0) || isZipping
                 }
               >
                 {isZipping ? 'Building zip…' : 'Download organized zip'}

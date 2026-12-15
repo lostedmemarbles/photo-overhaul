@@ -123,3 +123,22 @@ test('auto-remove keeps the copy that was processed, not one a Cancel left unpro
   await page.getByAltText('Processing').waitFor({ state: 'detached' })
   expect(await zipNames(page)).toHaveLength(1)
 })
+
+test('a failed photo excluded as a duplicate stays out of failed-to-process/', async ({ page }) => {
+  await page.goto('/')
+  const red = await drawJpeg(page, 'red')
+  const broken = Buffer.from('not really a photo')
+  await page.getByLabel('Pad to square (1:1)').check() // decoding is what makes the broken file fail
+  await page.getByLabel('Check for duplicates').check()
+  await page.getByLabel('Automatically remove duplicates').check()
+
+  await upload(page, [jpg('red.jpg', red), jpg('broken.jpg', broken), jpg('broken-copy.jpg', broken)])
+  await expect(excludedSection(page)).toContainText('(1)')
+  await expect(page.getByText('+ 1 file that failed to process will be included')).toBeVisible()
+  expect(await zipNames(page)).toEqual(['failed-to-process/broken.jpg', 'red.jpg'])
+
+  // Brought back, it's included again.
+  await page.getByRole('checkbox', { name: 'Include broken-copy.jpg in the download' }).click()
+  await expect(page.getByText('+ 2 files that failed to process will be included')).toBeVisible()
+  expect(await zipNames(page)).toEqual(['failed-to-process/broken-copy.jpg', 'failed-to-process/broken.jpg', 'red.jpg'])
+})
