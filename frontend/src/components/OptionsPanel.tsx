@@ -163,7 +163,7 @@ export function OptionsPanel({
           {remainingCount > 0
             ? `Processing was cancelled. Click Continue to finish the remaining ${plural(remainingCount + loadedCount)} with the current settings.`
             : loadedCount > 0
-              ? `${plural(loadedCount)} loaded. Click Process to process ${loadedCount === 1 ? 'it' : 'them'} with these settings.`
+              ? `${plural(loadedCount)} loaded. Click Process to run every photo through these settings.`
               : 'Add photos, choose options, then click Process. Changed an option? Click Process again to apply it.'}
         </p>
       </div>

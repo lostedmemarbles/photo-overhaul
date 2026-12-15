@@ -6,7 +6,7 @@ import { filenameForFormat, type ImageFormat, readImageFormat } from './imageTyp
 import { type PhotoMetadata, readSourceMetadata, withSourceMetadata } from './metadata'
 import { resolveQuality } from './quality'
 import type { ProcessedPhoto, ProcessingOptions } from './types'
-import { withTimeout } from './withTimeout'
+import { TimeoutError, withTimeout } from './withTimeout'
 
 // contentHash/excluded/userExcluded are managed by the caller (App.tsx), which computes
 // the hash up front for instant duplicate detection and owns exclusion state.
@@ -153,13 +153,20 @@ export async function processPhoto(
   const onCancel = () => giveUp.abort(new Error('Processing cancelled'))
   if (signal?.aborted) onCancel()
   else signal?.addEventListener('abort', onCancel, { once: true })
+  const inner = processPhotoInner(file, id, options, needsThumbnail, format, correctedName, extensionFix, giveUp.signal)
+  let timedOut = false
+  // A timeout doesn't stop the work already running, so it can still finish
+  // later - with a thumbnail nobody will ever show. Release that one.
+  inner.then(
+    (late) => {
+      if (timedOut && late.thumbnailUrl) URL.revokeObjectURL(late.thumbnailUrl)
+    },
+    () => {},
+  )
   try {
-    return await withTimeout(
-      processPhotoInner(file, id, options, needsThumbnail, format, correctedName, extensionFix, giveUp.signal),
-      PROCESS_TIMEOUT_MS,
-      'Processing timed out',
-    )
+    return await withTimeout(inner, PROCESS_TIMEOUT_MS, 'Processing timed out')
   } catch (err) {
+    timedOut = err instanceof TimeoutError
     return {
       id,
       originalFilename: file.name,

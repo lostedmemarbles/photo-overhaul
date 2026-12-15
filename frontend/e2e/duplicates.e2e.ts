@@ -135,6 +135,7 @@ test('a failed photo excluded as a duplicate stays out of failed-to-process/', a
   await upload(page, [jpg('red.jpg', red), jpg('broken.jpg', broken), jpg('broken-copy.jpg', broken)])
   await expect(excludedSection(page)).toContainText('(1)')
   await expect(page.getByText('+ 1 file that failed to process will be included')).toBeVisible()
+  await expect(page.getByRole('main').getByText(/^1\/3 processed \(1 failed\)/)).toBeVisible() // the excluded copy isn't counted
   expect(await zipNames(page)).toEqual(['failed-to-process/broken.jpg', 'red.jpg'])
 
   // Brought back, it's included again.

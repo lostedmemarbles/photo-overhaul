@@ -29,7 +29,7 @@ test('failed photos and non-photo files are listed as not processed, with the ri
   await expect(page.getByRole('heading', { name: /Not processed \(4\)/ })).toBeVisible()
   await expect(page.locator('table')).toHaveCount(1)
   await expect(page.getByRole('main').getByText('0/2 processed')).toBeVisible()
-  await expect(page.getByText('2 photos loaded. Click Process to process them with these settings.')).toBeVisible()
+  await expect(page.getByText('2 photos loaded. Click Process to run every photo through these settings.')).toBeVisible()
   const loadedStatuses = await page.locator('table tbody tr td:last-child').allInnerTexts()
   expect(loadedStatuses.sort()).toEqual(['loaded', 'loaded', 'not a photo', 'not a photo'])
 

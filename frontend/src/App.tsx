@@ -212,6 +212,9 @@ export function App() {
     runAbort.current?.abort()
     const run = new AbortController()
     runAbort.current = run
+    // Hashing comes first and can take a while: show "Reading files..."
+    // rather than the last run's finished count until it's done.
+    setProgress({ done: 0, failed: 0, total: 0 })
     setIsProcessing(true)
     markStarted(entries.map(([id]) => id))
 
@@ -393,8 +396,8 @@ export function App() {
     [photos, options.checkDuplicates, options.autoRemoveDuplicates],
   )
   const doneCount = photos.filter((p) => p.status === 'done').length
-  const failedCount = photos.filter((p) => p.status === 'failed').length
-  // Failed photos that go into failed-to-process/ - not ones excluded as duplicates.
+  // Failed photos that go into failed-to-process/. One excluded as a
+  // duplicate isn't counted anywhere: it's listed as excluded instead.
   const includedFailedCount = photos.filter((p) => p.status === 'failed' && !p.excluded).length
   const donePhotos = photos.filter((p) => p.status === 'done')
   const includedPhotos = donePhotos.filter((p) => !p.excluded)
@@ -495,7 +498,9 @@ export function App() {
               {photos.length > 0 && (
                 <p style={{ margin: 0 }}>
                   {doneCount}/{photos.length} processed
-                  {failedCount > 0 && <span style={{ color: 'crimson' }}> ({failedCount} failed)</span>}
+                  {includedFailedCount > 0 && (
+                    <span style={{ color: 'crimson' }}> ({includedFailedCount} failed)</span>
+                  )}
                   {includedCount !== doneCount && <span> · {includedCount} will be included in the zip</span>}
                 </p>
               )}
@@ -548,7 +553,7 @@ export function App() {
                 <h3 style={{ fontSize: '0.9rem', color: '#666', marginBottom: '0.5rem' }}>
                   Not processed ({notProcessedCount}) - hover a status to see what happens to it in the download
                 </h3>
-                <PhotoTable photos={unprocessedPhotos} otherFiles={otherFiles} staleIds={unfinished} />
+                <PhotoTable photos={unprocessedPhotos} otherFiles={otherFiles} staleIds={isProcessing ? undefined : unfinished} />
               </div>
             )}
 
