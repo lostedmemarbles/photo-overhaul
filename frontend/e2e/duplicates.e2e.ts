@@ -23,7 +23,7 @@ const jpg = (name: string, buffer: Buffer) => ({ name, mimeType: 'image/jpeg', b
 
 async function upload(page: Page, files: ReturnType<typeof jpg>[]) {
   await page.locator('input[type="file"]').setInputFiles(files)
-  await page.getByAltText('Processing').waitFor({ state: 'detached' })
+  await processAgain(page)
 }
 
 async function processAgain(page: Page) {
@@ -108,12 +108,14 @@ test('auto-remove keeps the copy that was processed, not one a Cancel left unpro
   await page.getByLabel('Check for duplicates').check()
   await page.getByLabel('Automatically remove duplicates').check()
 
-  await page.locator('input[type="file"]').setInputFiles([jpg('red.jpg', red)])
+  await page.locator('input[type="file"]').setInputFiles([jpg('red.jpg', red), jpg('red-copy.jpg', red)])
+  await page.getByRole('button', { name: 'Process', exact: true }).click()
+  // red-copy is processed while red.jpg is still held up: Cancel then.
+  await expect(page.getByText('1/2 processed').first()).toBeVisible()
   await page.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible()
 
-  // An identical copy is uploaded and processed: it's the one to keep.
-  await upload(page, [jpg('red-copy.jpg', red)])
+  // The processed copy is the one to keep.
   expect(await zipNames(page)).toEqual(['red-copy.jpg'])
 
   // Once the earlier copy is processed too, exactly one copy is downloaded.

@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import JSZip from 'jszip'
 
-// Cancel keeps what the run didn't reach - including an upload that was
-// still being unpacked from a zip when Cancel was pressed.
+// Cancelling while a zip is still being unpacked only hides the overlay:
+// the zip's files are still loaded once unpacking finishes, unless Reset
+// was pressed.
 
 // Slow down reading .zip files so Cancel reliably lands during unpacking.
 const SLOW_ZIP_READ = `
@@ -43,18 +44,17 @@ async function dropZipAndCancelWhileUnpacking(page: Page) {
   await page.getByRole('button', { name: 'Cancel' }).click()
 }
 
-test('cancelling while a zip is unpacking keeps its files for Continue', async ({ page }) => {
+test('cancelling while a zip is unpacking still loads its files', async ({ page }) => {
   await dropZipAndCancelWhileUnpacking(page)
 
-  // Once unpacking finishes, the upload shows up as not processed.
+  // Once unpacking finishes, the upload shows up as loaded.
   await expect(page.getByRole('heading', { name: /Not processed \(4\)/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible()
   await expect(page.getByAltText('Processing')).toHaveCount(0) // Cancel stays cancelled
   const statuses = await page.locator('table').last().locator('tbody tr td:last-child').allInnerTexts()
-  expect(statuses.sort()).toEqual(['not a photo', 'not processed', 'not processed', 'not processed'])
+  expect(statuses.sort()).toEqual(['loaded', 'loaded', 'loaded', 'not a photo'])
 
-  // Continue processes them.
-  await page.getByRole('button', { name: 'Continue' }).click()
+  // Process processes them.
+  await page.getByRole('button', { name: 'Process', exact: true }).click()
   await page.getByAltText('Processing').waitFor({ state: 'detached' })
   await expect(page.locator('table').first().locator('tbody tr')).toHaveCount(3)
   await expect(page.getByRole('heading', { name: /Not processed \(1\)/ })).toBeVisible() // just notes.txt
@@ -67,5 +67,41 @@ test('resetting after that cancel drops the upload once unpacking finishes', asy
 
   await page.waitForTimeout(2500) // past the slowed-down unpacking
   await expect(page.locator('table')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Process', exact: true })).toBeVisible()
+})
+
+test('Continue after a Cancel processes what the run missed plus anything loaded since', async ({ page }) => {
+  // Hold up processing slow.jpg (its format check reads file.slice(...)) so Cancel lands before it's done.
+  await page.addInitScript(`
+    const slice = File.prototype.slice
+    File.prototype.slice = function (...args) {
+      const part = slice.apply(this, args)
+      if (this.name !== 'slow.jpg') return part
+      const read = part.arrayBuffer.bind(part)
+      part.arrayBuffer = () => new Promise((resolve) => setTimeout(resolve, 2000)).then(read)
+      return part
+    }
+  `)
+  await page.goto('/')
+  const zip = await JSZip.loadAsync(await makeZip(page))
+  const jpeg = Buffer.from(await zip.file('photos/photo1.jpg')!.async('uint8array'))
+  const jpg = (name: string) => ({ name, mimeType: 'image/jpeg', buffer: jpeg })
+  const input = page.locator('input[type="file"]')
+  const status = (name: string) => page.locator('tbody tr', { hasText: name }).locator('td').last()
+
+  await input.setInputFiles([jpg('slow.jpg'), jpg('fast.jpg')])
+  await page.getByRole('button', { name: 'Process', exact: true }).click()
+  await expect(page.getByText('1/2 processed').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(status('slow.jpg')).toHaveText('not processed')
+
+  await input.setInputFiles([jpg('later.jpg')])
+  await expect(status('later.jpg')).toHaveText('loaded')
+  await expect(page.getByText('Click Continue to finish the remaining 2 photos')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByAltText('Processing').waitFor({ state: 'detached' })
+  await expect(page.getByRole('main').getByText('3/3 processed')).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Not processed/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Process', exact: true })).toBeVisible()
 })

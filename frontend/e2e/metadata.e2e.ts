@@ -51,7 +51,7 @@ async function makeFixtures(page: Page) {
   return { jpeg, png }
 }
 
-/** Uploads files with the given options checked, downloads the zip, returns its files by name. */
+/** Uploads files with the given options checked, processes them, downloads the zip, returns its files by name. */
 async function processAndDownload(
   page: Page,
   uploads: Upload[],
@@ -61,6 +61,7 @@ async function processAndDownload(
   for (const label of options.check ?? []) await page.getByLabel(label).check()
   if (options.quality !== undefined) await page.locator('input[type="range"]').fill(String(options.quality))
   await page.locator('input[type="file"]').setInputFiles(uploads)
+  await page.getByRole('button', { name: 'Process', exact: true }).click()
   await page.getByAltText('Processing').waitFor({ state: 'detached' })
   const [download] = await Promise.all([
     page.waitForEvent('download'),

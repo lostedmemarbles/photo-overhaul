@@ -7,7 +7,7 @@ import { UploadDropzone } from './components/UploadDropzone'
 import { buildOrganizedZip, FAILED_FOLDER, PASSTHROUGH_FOLDER } from './lib/buildZip'
 import { runWithConcurrency } from './lib/concurrency'
 import { applyExclusions, findDuplicateGroups } from './lib/duplicates'
-import { expandZipFiles } from './lib/expandZips'
+import { expandZipFiles, isZipFile } from './lib/expandZips'
 import { HEIC_DECODE_CONCURRENCY } from './lib/heicWorkerPool'
 import { compareSizes, formatSizeComparison } from './lib/formatSize'
 import { sha256HexSafe } from './lib/hash'
@@ -119,7 +119,7 @@ export function App() {
   // Bumped by Reset only (Cancel doesn't touch it), so work that finishes
   // after a Reset can tell it should be dropped rather than kept.
   const resetGeneration = useRef(0)
-  // Whether auto-remove is in effect - set whenever an upload or Process
+  // Whether auto-remove is in effect - set whenever Process
   // applies exclusions. While it is, exclusions are re-checked as each photo
   // finishes, since which copy should be kept depends on which processed
   // successfully (see applyExclusions).
@@ -133,134 +133,75 @@ export function App() {
     async (rawFiles: File[]) => {
       if (rawFiles.length === 0) return
 
-      const token = ++processingToken.current
+      // Uploading only loads files: zips are unpacked and every photo is
+      // listed as "loaded" in the Not processed table. Nothing is hashed or
+      // converted until Process is clicked, so the options can still be
+      // chosen after adding photos.
       const generation = resetGeneration.current
-      setIsProcessing(true) // covers zip extraction too, which can take a moment for large archives
+      // Unpacking a big zip can take a moment, so show the overlay (with
+      // "Reading files...") while it runs. Plain photos load instantly.
+      const hasZips = rawFiles.some(isZipFile)
+      const token = hasZips ? ++processingToken.current : processingToken.current
+      if (hasZips) {
+        setProgress({ done: 0, failed: 0, total: 0 })
+        setIsProcessing(true)
+      }
 
       const { images: files, passthrough, failedZips } = await expandZipFiles(rawFiles)
       // Unpacking can't be interrupted, so a Cancel pressed during it only
-      // takes effect here. The upload is still added - photos as not
-      // processed, for Continue - since Cancel keeps what it didn't reach.
-      // Only a Reset since then means dropping it.
+      // takes effect here: it just hides the overlay, and the files are still
+      // added. Only a Reset since then means dropping them.
       if (resetGeneration.current !== generation) return
-      const cancelled = processingToken.current !== token
       if (passthrough.length > 0) {
         setPassthroughFiles((prev) => [...prev, ...passthrough])
       }
       if (failedZips.length > 0) {
         setFailedZipNames((prev) => [...prev, ...failedZips])
       }
-      if (files.length === 0) {
-        if (!cancelled) setIsProcessing(false)
-        return
-      }
-
-      const ids = files.map(() => makeId())
-      files.forEach((file, i) => sourceFiles.current.set(ids[i], file))
-
-      const pending: ProcessedPhoto[] = files.map((file, i) => ({
-        id: ids[i],
-        originalFilename: file.name,
-        outputFilename: file.name,
-        exifDate: null,
-        dateSource: null,
-        status: 'pending',
-        error: null,
-        thumbnailUrl: null,
-        outputBlob: null,
-        contentHash: null,
-        excluded: false,
-        userExcluded: null,
-        originalSize: file.size,
-        converted: false,
-        extensionFix: null,
-      }))
-      setPhotos((prev) => [...prev, ...pending])
-      markStarted(ids)
-      if (cancelled) return
-      setProgress({ done: 0, failed: 0, total: files.length })
-
-      // Hash immediately (cheap) so duplicate badges show up before the
-      // slower per-photo processing (HEIC decode etc.) even finishes. Only
-      // when duplicate checking is on - otherwise there's no duplicates
-      // panel to feed, and nothing should be treated as needing a thumbnail.
-      // sha256HexSafe never hangs or rejects - a file whose hash times out
-      // or fails just resolves to null and sits out of duplicate detection,
-      // rather than blocking every other file's hash (and thus the whole
-      // batch) behind one bad entry. Concurrency is bounded (see
-      // HASH_CONCURRENCY) so a big batch doesn't read every file into memory
-      // at once.
-      const hashes: Array<string | null> = files.map(() => null)
-      if (options.checkDuplicates) {
-        await runWithConcurrency(files, HASH_CONCURRENCY, async (file, i) => {
-          if (processingToken.current !== token) return // cancelled
-          hashes[i] = await sha256HexSafe(file)
-        })
-      }
-      if (processingToken.current !== token) return
-      if (options.checkDuplicates) {
-        setPhotos((prev) =>
-          prev.map((p) => {
-            const i = ids.indexOf(p.id)
-            return i === -1 ? p : { ...p, contentHash: hashes[i] }
-          }),
-        )
-        for (let i = 0; i < ids.length; i++) {
-          const hash = hashes[i]
-          if (hash === null) continue
-          idToHash.current.set(ids[i], hash)
-          hashCounts.current.set(hash, (hashCounts.current.get(hash) ?? 0) + 1)
+      const loaded: ProcessedPhoto[] = files.map((file) => {
+        const id = makeId()
+        sourceFiles.current.set(id, file)
+        return {
+          id,
+          originalFilename: file.name,
+          outputFilename: file.name,
+          exifDate: null,
+          dateSource: null,
+          status: 'pending',
+          error: null,
+          thumbnailUrl: null,
+          outputBlob: null,
+          contentHash: null,
+          excluded: false,
+          userExcluded: null,
+          originalSize: file.size,
+          converted: false,
+          extensionFix: null,
         }
-        if (options.autoRemoveDuplicates) {
-          autoRemoveInEffect.current = true
-          setPhotos((prev) => applyExclusions(prev, true))
-        }
-      }
-
-      // Bounded concurrency: HEIC decoding runs in a Worker pool (see
-      // heicWorkerPool.ts) so several photos' decodes genuinely overlap
-      // across CPU cores, while still capping how many are in flight at once
-      // (each decoded frame is tens of MB, so unbounded concurrency risks
-      // memory pressure on a big batch).
-      await runWithConcurrency(files, HEIC_DECODE_CONCURRENCY, async (file, i) => {
-        if (processingToken.current !== token) return
-        // No thumbnail needed when duplicates are removed automatically -
-        // there's no review panel to show one in, so skip the decode entirely.
-        const needsThumbnail =
-          options.checkDuplicates &&
-          !options.autoRemoveDuplicates &&
-          hashes[i] !== null &&
-          (hashCounts.current.get(hashes[i]!) ?? 0) > 1
-        const result = await processPhoto(file, ids[i], options, needsThumbnail)
-        if (processingToken.current !== token) return // cancelled or reset - result discarded
-        setPhotos((prev) => applyResultAndExclusions(prev, result))
-        markFinished(ids[i])
-        setProgress((p) => ({
-          ...p,
-          done: p.done + (result.status === 'done' ? 1 : 0),
-          failed: p.failed + (result.status === 'failed' ? 1 : 0),
-        }))
       })
-      // A reset or newer batch owns the overlay now - don't hide it on them.
-      if (processingToken.current === token) setIsProcessing(false)
+      if (loaded.length > 0) setPhotos((prev) => [...prev, ...loaded])
+      // A Process run started meanwhile owns the overlay - don't hide it.
+      if (hasZips && processingToken.current === token) setIsProcessing(false)
     },
-    [options, markStarted, markFinished, applyResultAndExclusions],
+    [],
   )
 
   // Manual, explicit re-processing (a "Process" button) instead of an
   // automatic debounced reprocess on every options change - with a large
   // batch, auto-reprocessing on every tick of the quality slider meant
-  // dragging it kicked off a full re-decode pass repeatedly. Applies the
-  // CURRENT options to every already-uploaded photo in one pass: hashes
-  // anything not yet hashed (covers "Check for duplicates" having been off
-  // before, or new files landed while it was off), then reprocesses
+  // dragging it kicked off a full re-decode pass repeatedly. This is also
+  // the only thing that processes newly loaded photos. Applies the CURRENT
+  // options to every photo in one pass: hashes anything not yet hashed
+  // (covers "Check for duplicates" having been off before), then processes
   // everything so duplicate-group thumbnails and output options are both
   // brought up to date together. After a Cancel, the same button reads
-  // "Continue" and runs only on the photos the cancelled run didn't reach.
+  // "Continue" and runs only on the photos not processed yet: the ones the
+  // cancelled run didn't reach, plus any loaded since.
   const handleProcess = useCallback(async () => {
     const continuing = unfinishedRef.current.size > 0
+    const loadedIds = new Set(photos.filter((p) => p.status === 'pending').map((p) => p.id))
     const entries = [...sourceFiles.current.entries()].filter(
-      ([id]) => !continuing || unfinishedRef.current.has(id),
+      ([id]) => !continuing || unfinishedRef.current.has(id) || loadedIds.has(id),
     )
     if (entries.length === 0) return
 
@@ -271,8 +212,11 @@ export function App() {
     if (options.checkDuplicates) {
       const unhashed = entries.filter(([id]) => !idToHash.current.has(id))
       if (unhashed.length > 0) {
-        // sha256HexSafe never hangs or rejects, and concurrency is bounded -
-        // see the comment on the same call in handleFiles above.
+        // sha256HexSafe never hangs or rejects - a file whose hash times
+        // out or fails just resolves to null and sits out of duplicate
+        // detection, rather than blocking the whole batch behind one bad
+        // entry. Concurrency is bounded (see HASH_CONCURRENCY) so a big
+        // batch doesn't read every file into memory at once.
         const hashes: Array<string | null> = unhashed.map(() => null)
         await runWithConcurrency(unhashed, HASH_CONCURRENCY, async ([, file], i) => {
           if (processingToken.current !== token) return // cancelled
@@ -302,11 +246,15 @@ export function App() {
     setPhotos((prev) => applyExclusions(prev, autoRemove))
 
     setProgress({ done: 0, failed: 0, total: entries.length })
+    // Bounded concurrency: HEIC decoding runs in a Worker pool (see
+    // heicWorkerPool.ts) so several photos' decodes genuinely overlap across
+    // CPU cores, while still capping how many are in flight at once (each
+    // decoded frame is tens of MB).
     await runWithConcurrency(entries, HEIC_DECODE_CONCURRENCY, async ([id, file]) => {
       if (processingToken.current !== token) return // superseded by a newer change
       const hash = idToHash.current.get(id)
-      // No thumbnail needed when duplicates are removed automatically - see
-      // the comment on the same check in handleFiles above.
+      // No thumbnail needed when duplicates are removed automatically -
+      // there's no review panel to show one in, so skip the decode entirely.
       const needsThumbnail =
         options.checkDuplicates &&
         !options.autoRemoveDuplicates &&
@@ -324,7 +272,7 @@ export function App() {
     })
     // A reset or newer batch owns the overlay now - don't hide it on them.
     if (processingToken.current === token) setIsProcessing(false)
-  }, [options, markStarted, markFinished, applyResultAndExclusions])
+  }, [options, photos, markStarted, markFinished, applyResultAndExclusions])
 
   // Stops the current run where it is. Photos already finished keep their
   // new results; the rest stay in `unfinished` for Continue. Work already
@@ -436,7 +384,7 @@ export function App() {
   const includedPhotos = donePhotos.filter((p) => !p.excluded)
   const includedCount = includedPhotos.length
   // The main list shows only successfully processed photos. Everything that
-  // wasn't processed - cancelled before it was reached, failed, not a photo
+  // wasn't processed - just loaded, cancelled before it was reached, failed, not a photo
   // at all, or an unreadable zip - goes in the Not processed table, each with
   // a status saying what happens to it in the download. Excluded duplicates
   // get their own section too.
@@ -449,6 +397,8 @@ export function App() {
   ]
   const notProcessedCount = unprocessedPhotos.length + otherFiles.length
   const excludedPhotos = photos.filter((p) => p.excluded)
+  // Uploaded but not yet started on by any run - Process picks these up.
+  const loadedCount = photos.filter((p) => p.status === 'pending' && !unfinished.has(p.id)).length
 
   // "Before" is a fixed baseline: every photo that was actually uploaded and
   // processed, regardless of duplicate exclusion. "After" is live and tracks
@@ -507,6 +457,7 @@ export function App() {
             canProcess={photos.length > 0 && !isProcessing && !isZipping}
             isProcessing={isProcessing}
             remainingCount={unfinished.size}
+            loadedCount={loadedCount}
           />
         </div>
 
@@ -581,7 +532,7 @@ export function App() {
                 <h3 style={{ fontSize: '0.9rem', color: '#666', marginBottom: '0.5rem' }}>
                   Not processed ({notProcessedCount}) - hover a status to see what happens to it in the download
                 </h3>
-                <PhotoTable photos={unprocessedPhotos} otherFiles={otherFiles} />
+                <PhotoTable photos={unprocessedPhotos} otherFiles={otherFiles} staleIds={unfinished} />
               </div>
             )}
 

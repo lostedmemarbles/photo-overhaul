@@ -74,11 +74,12 @@ The options panel (see [frontend/src/lib/types.ts](frontend/src/lib/types.ts)'s
 `ProcessingOptions`) controls processing. Toggling a checkbox or moving the
 quality slider only updates the selected settings - it does **not**
 reprocess anything by itself. A **Process** button in the options panel
-applies the current settings to every photo you've already added in one
-explicit pass (hashing anything unhashed first if "Check for duplicates" is
-on). New uploads always process immediately with whatever settings are
-currently selected; Process is only needed to apply a *changed* setting to
-photos already added. (Earlier versions auto-reprocessed on every toggle,
+applies the current settings to every photo you've added in one explicit
+pass (hashing anything unhashed first if "Check for duplicates" is on).
+Uploading only *loads* files: zips are unpacked and each photo is listed in
+the **Not processed** table as "loaded", but nothing is hashed or converted
+until you click Process - so you can add photos first and choose options
+after. Click Process again after changing a setting to apply it. (Earlier versions auto-reprocessed on every toggle,
 debounced - this was deliberately removed: dragging the quality slider on a
 large batch triggered a full re-decode pass on every tick.) "Organize by
 date" needs no reprocessing either way, since it's just how the gallery/zip
@@ -87,17 +88,19 @@ photos and options back to defaults in one click (disabled while a batch is
 processing or a zip is being built, to avoid resetting out from under
 either).
 
-While photos are processing, an overlay shows progress and a **Cancel**
-button, and the page behind it can't be clicked or reached by keyboard.
-Cancel stops the run where it is: photos already finished keep their new
-results, and the rest are kept rather than dropped. Photos from a new upload
-that were never processed are listed in the **Not processed** table and left
-out of the zip; photos a cancelled Process run didn't reach keep their
-earlier result, marked "old settings". The Not processed table also lists
-photos that failed, files that aren't photos, and zips that couldn't be
-read - hovering each status says what happens to that file in the download.
-The Process button then reads **Continue** and processes just those leftover
-photos with the current settings. It goes back to **Process** once nothing is
+While photos are processing (or a zip is being unpacked), an overlay shows
+progress and a **Cancel** button, and the page behind it can't be clicked or
+reached by keyboard. Cancel stops the run where it is: photos already
+finished keep their new results, and the rest are kept rather than dropped.
+Photos that were never processed stay in the **Not processed** table and out
+of the zip, marked "not processed"; photos processed by an earlier run keep
+that result, marked "old settings". Cancelling while a zip is unpacking just
+hides the overlay - its files are still added, as "loaded". The Not
+processed table also lists photos that failed, files that aren't photos, and
+zips that couldn't be read - hovering each status says what happens to that
+file in the download. After a Cancel, the Process button reads **Continue**
+and processes just the photos not processed yet (including any loaded since)
+with the current settings. It goes back to **Process** once nothing is
 left over, or after Reset.
 
 - **Organize by date** - group the gallery/zip by date, nested to the folder
@@ -158,11 +161,9 @@ which strips EXIF on upload) rather than when the photo was actually taken.
 is gated behind the "Check for duplicates" checkbox (off by default, like
 every other option) - with it off, nothing gets hashed and the duplicates
 panel never appears, even if you upload literal byte-identical copies. With
-it on, uploaded files' raw bytes get hashed (SHA-256) and exact matches are
-grouped across the whole session - not just within one drop. Clicking
-**Process** after turning it on hashes any already-uploaded photo that
-predates the change (`App.tsx`'s `handleProcess`), so duplicates are found
-across old and new uploads alike. It only catches
+it on, clicking **Process** hashes each photo's raw bytes (SHA-256) and
+groups exact matches across the whole session - not just within one drop
+(`App.tsx`'s `handleProcess`). It only catches
 byte-identical files (the same photo uploaded twice, or two downloads of the
 same file), not visually-similar-but-different-bytes copies (e.g. a HEIC and
 a separately-exported JPG of the same shot).
@@ -251,14 +252,10 @@ matters: [DuplicatesPanel](frontend/src/components/DuplicatesPanel.tsx)
 shows those. With auto-remove on, there's no review step, so thumbnails
 aren't generated at all for any photo, and the panel doesn't render even if
 duplicates were found. `App.tsx` tracks content-hash counts across the whole
-session (`hashCounts`/`idToHash` refs) to decide this per photo. New uploads
-decide it immediately at hash time, so if photo A is uploaded alone (no
-thumbnail yet) and photo B - a byte-identical duplicate - gets dropped in
-later, B gets a thumbnail right away but A doesn't until you click
-**Process**, which recomputes `needsThumbnail` for every photo against the
-now-current hash counts and backfills A's thumbnail too. The duplicate
-pairing itself is detected and shown correctly either way, even before A's
-thumbnail catches up.
+session (`hashCounts`/`idToHash` refs) to decide this per photo. Each
+Process run hashes everything first and only then processes, so every copy
+in a group gets its thumbnail in the same run - including a photo processed
+alone earlier whose duplicate was only added later.
 
 ## Performance: HEIC decoding runs in a Worker pool
 

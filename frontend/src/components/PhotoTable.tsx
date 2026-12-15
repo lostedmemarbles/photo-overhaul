@@ -260,9 +260,15 @@ function StatusCell({ photo, stale }: { photo: ProcessedPhoto; stale: boolean })
     )
   }
   if (photo.status === 'pending' || photo.status === 'processing') {
-    return (
+    // `stale` here means a cancelled run didn't reach it; otherwise it was
+    // just uploaded and no run has started on it yet.
+    return stale ? (
       <span style={{ color: '#888' }} title="Processing was cancelled before this photo was reached. It's left out of the download until you click Continue to process it.">
         not processed
+      </span>
+    ) : (
+      <span style={{ color: '#888' }} title="Loaded, not processed yet. Click Process to process it with the current settings. It's left out of the download until then.">
+        loaded
       </span>
     )
   }

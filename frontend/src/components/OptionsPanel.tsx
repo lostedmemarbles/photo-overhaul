@@ -24,7 +24,7 @@ const FIELDS: Field[] = [
   {
     key: 'checkDuplicates',
     label: 'Check for duplicates',
-    hint: 'Flags likely duplicates (identical file content) in a panel for review before downloading. New uploads are checked right away; click Process to check photos already added.',
+    hint: 'Flags likely duplicates (identical file content) in a panel for review before downloading. Checked when you click Process.',
   },
   {
     key: 'convertHeic',
@@ -43,6 +43,10 @@ const FIELDS: Field[] = [
   },
 ]
 
+function plural(n: number): string {
+  return `${n} photo${n === 1 ? '' : 's'}`
+}
+
 export function OptionsPanel({
   options,
   onChange,
@@ -50,6 +54,7 @@ export function OptionsPanel({
   canProcess,
   isProcessing,
   remainingCount,
+  loadedCount,
 }: {
   options: ProcessingOptions
   onChange: (options: ProcessingOptions) => void
@@ -59,6 +64,8 @@ export function OptionsPanel({
   // Photos a cancelled run didn't reach. While there are any, the button
   // reads "Continue" and finishes just those.
   remainingCount: number
+  // Photos uploaded but not processed yet (not counting remainingCount).
+  loadedCount: number
 }) {
   return (
     <fieldset style={{ border: '1px solid #ddd', borderRadius: 8, padding: '0.75rem 1rem' }}>
@@ -146,16 +153,18 @@ export function OptionsPanel({
           disabled={!canProcess || isProcessing}
           title={
             remainingCount > 0
-              ? 'Finish processing the photos the cancelled run didn\'t reach'
-              : "Apply these settings to any photos you've already added"
+              ? "Finish processing the photos that haven't been processed yet"
+              : 'Process every photo with these settings'
           }
         >
           {isProcessing ? 'Processing…' : remainingCount > 0 ? 'Continue' : 'Process'}
         </button>
         <p style={{ fontSize: '0.75rem', color: '#888', margin: 0 }}>
           {remainingCount > 0
-            ? `Processing was cancelled. Click Continue to finish the remaining ${remainingCount} photo${remainingCount === 1 ? '' : 's'} with the current settings.`
-            : 'New uploads always use the current settings. Click Process to apply changes to photos already added.'}
+            ? `Processing was cancelled. Click Continue to finish the remaining ${plural(remainingCount + loadedCount)} with the current settings.`
+            : loadedCount > 0
+              ? `${plural(loadedCount)} loaded. Click Process to process ${loadedCount === 1 ? 'it' : 'them'} with these settings.`
+              : 'Add photos, choose options, then click Process. Changed an option? Click Process again to apply it.'}
         </p>
       </div>
     </fieldset>

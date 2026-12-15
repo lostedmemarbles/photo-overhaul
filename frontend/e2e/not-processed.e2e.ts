@@ -24,6 +24,16 @@ test('failed photos and non-photo files are listed as not processed, with the ri
     { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') },
     { name: 'broken.zip', mimeType: 'application/zip', buffer: Buffer.from('not really a zip') },
   ])
+
+  // Uploading only loads the photos: nothing is processed until Process is clicked.
+  await expect(page.getByRole('heading', { name: /Not processed \(4\)/ })).toBeVisible()
+  await expect(page.locator('table')).toHaveCount(1)
+  await expect(page.getByRole('main').getByText('0/2 processed')).toBeVisible()
+  await expect(page.getByText('2 photos loaded. Click Process to process them with these settings.')).toBeVisible()
+  const loadedStatuses = await page.locator('table tbody tr td:last-child').allInnerTexts()
+  expect(loadedStatuses.sort()).toEqual(['loaded', 'loaded', 'not a photo', 'not a photo'])
+
+  await page.getByRole('button', { name: 'Process', exact: true }).click()
   await page.getByAltText('Processing').waitFor({ state: 'detached' })
 
   const [mainTable, notProcessedTable] = await page.locator('table').all()
