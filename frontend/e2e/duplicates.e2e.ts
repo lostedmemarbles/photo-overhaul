@@ -142,3 +142,39 @@ test('a failed photo excluded as a duplicate stays out of failed-to-process/', a
   await expect(page.getByText('+ 2 files that failed to process will be included')).toBeVisible()
   expect(await zipNames(page)).toEqual(['failed-to-process/broken-copy.jpg', 'failed-to-process/broken.jpg', 'red.jpg'])
 })
+
+test('a duplicate preview made after Cancel is released, not leaked', async ({ page }) => {
+  // Track preview images (image object URLs) still held. red.jpg is held up (its
+  // format check reads file.slice(...)) so its preview is made after Cancel.
+  await page.addInitScript(`
+    window.__liveUrls = new Set()
+    const create = URL.createObjectURL
+    const revoke = URL.revokeObjectURL
+    URL.createObjectURL = (obj) => {
+      const url = create(obj)
+      if (obj.type.startsWith('image/')) window.__liveUrls.add(url) // not heic2any's own script URLs
+      return url
+    }
+    URL.revokeObjectURL = (url) => { window.__liveUrls.delete(url); revoke(url) }
+    const slice = File.prototype.slice
+    File.prototype.slice = function (...args) {
+      const part = slice.apply(this, args)
+      if (this.name !== 'red.jpg') return part
+      const read = part.arrayBuffer.bind(part)
+      part.arrayBuffer = () => new Promise((resolve) => setTimeout(resolve, 1500)).then(read)
+      return part
+    }
+  `)
+  await page.goto('/')
+  const red = await drawJpeg(page, 'red')
+  await page.getByLabel('Check for duplicates').check()
+  await page.locator('input[type="file"]').setInputFiles([jpg('red.jpg', red), jpg('red-copy.jpg', red)])
+  await page.getByRole('button', { name: 'Process', exact: true }).click()
+  await expect(page.getByText('1/2 processed').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.waitForTimeout(2500) // red.jpg finishes in the background, its result discarded
+
+  // Reset releases every preview still shown; none may be left over.
+  await page.getByRole('button', { name: 'Reset' }).click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __liveUrls: Set<string> }).__liveUrls.size)).toBe(0)
+})

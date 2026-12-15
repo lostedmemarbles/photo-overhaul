@@ -267,7 +267,11 @@ export function App() {
         hash !== undefined &&
         (hashCounts.current.get(hash) ?? 0) > 1
       const result = await processPhoto(file, id, options, needsThumbnail, run.signal)
-      if (processingToken.current !== token) return // cancelled or reset - result discarded
+      if (processingToken.current !== token) {
+        // Cancelled or reset - the result is discarded, so release its thumbnail too.
+        if (result.thumbnailUrl) URL.revokeObjectURL(result.thumbnailUrl)
+        return
+      }
       setPhotos((prev) => applyResultAndExclusions(prev, result))
       markFinished(id)
       setProgress((p) => ({
