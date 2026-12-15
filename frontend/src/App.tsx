@@ -83,6 +83,9 @@ export function App() {
   // a passthrough attempt would just fail identically at zip-build time.
   const [failedZipNames, setFailedZipNames] = useState<string[]>([])
   const processingToken = useRef(0)
+  // Aborted by Cancel and Reset, so the current run's photos drop HEIC
+  // decodes still waiting for a worker instead of holding up the next run's.
+  const runAbort = useRef<AbortController | null>(null)
   // The page behind the processing overlay. The overlay only covers it
   // visually - without `inert`, Tab/Enter could still reach Download (a
   // partial zip, missing every photo not yet processed), the options, etc.
@@ -206,6 +209,9 @@ export function App() {
     if (entries.length === 0) return
 
     const token = ++processingToken.current
+    runAbort.current?.abort()
+    const run = new AbortController()
+    runAbort.current = run
     setIsProcessing(true)
     markStarted(entries.map(([id]) => id))
 
@@ -260,7 +266,7 @@ export function App() {
         !options.autoRemoveDuplicates &&
         hash !== undefined &&
         (hashCounts.current.get(hash) ?? 0) > 1
-      const result = await processPhoto(file, id, options, needsThumbnail)
+      const result = await processPhoto(file, id, options, needsThumbnail, run.signal)
       if (processingToken.current !== token) return // cancelled or reset - result discarded
       setPhotos((prev) => applyResultAndExclusions(prev, result))
       markFinished(id)
@@ -275,11 +281,14 @@ export function App() {
   }, [options, photos, markStarted, markFinished, applyResultAndExclusions])
 
   // Stops the current run where it is. Photos already finished keep their
-  // new results; the rest stay in `unfinished` for Continue. Work already
-  // in flight (at most a few photos) finishes in the background but its
-  // results are discarded, since the token no longer matches.
+  // new results; the rest stay in `unfinished` for Continue. Photos in
+  // flight (at most a few) drop any HEIC decode that hasn't started yet, so
+  // it can't hold up Continue; a step already running finishes in the
+  // background, and its result is discarded since the token no longer
+  // matches.
   const handleCancel = useCallback(() => {
     processingToken.current++
+    runAbort.current?.abort()
     setIsProcessing(false)
   }, [])
 
@@ -294,6 +303,7 @@ export function App() {
 
   const handleReset = useCallback(() => {
     processingToken.current++ // invalidate any in-flight processing loop
+    runAbort.current?.abort()
     resetGeneration.current++ // and drop any upload still being unpacked
     autoRemoveInEffect.current = false
     sourceFiles.current.clear()

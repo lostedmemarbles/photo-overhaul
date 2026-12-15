@@ -58,8 +58,8 @@ async function decodeHeicToJpegOnMainThread(file: File, quality = 0.9): Promise<
 
 /** Runs the decode in a Worker pool for real parallelism across photos,
  *  falling back to the main thread if that's unavailable or fails. */
-async function decodeHeicToJpeg(file: File, quality = 0.9): Promise<Blob> {
-  return decodeHeicInWorker(file, quality, decodeHeicToJpegOnMainThread)
+async function decodeHeicToJpeg(file: File, quality: number, signal: AbortSignal): Promise<Blob> {
+  return decodeHeicInWorker(file, quality, decodeHeicToJpegOnMainThread, signal)
 }
 
 /** Pads an image to a square canvas (longer side sets the size), centered, with a solid fill. */
@@ -145,6 +145,9 @@ export async function processPhoto(
   id: string,
   options: ProcessingOptions,
   needsThumbnail: boolean,
+  // Aborted when the result is no longer wanted (Cancel or Reset), so this
+  // photo's queued HEIC decodes don't hold up the photos that come next.
+  signal?: AbortSignal,
 ): Promise<ProcessPhotoResult> {
   // Files sometimes carry the wrong extension (e.g. a JPEG saved as .heic).
   // Going by the real bytes means such a file is processed as what it really
@@ -154,9 +157,15 @@ export async function processPhoto(
   const extensionOf = (name: string) => name.match(/\.[^./\\]+$/)?.[0] ?? ''
   const extensionFix =
     correctedName !== file.name ? { from: extensionOf(file.name), to: extensionOf(correctedName) } : null
+  // Aborted on cancel, on timeout, and once this photo is settled either way,
+  // so a decode it left behind never keeps a worker busy.
+  const giveUp = new AbortController()
+  const onCancel = () => giveUp.abort(new Error('Processing cancelled'))
+  if (signal?.aborted) onCancel()
+  else signal?.addEventListener('abort', onCancel, { once: true })
   try {
     return await withTimeout(
-      processPhotoInner(file, id, options, needsThumbnail, format, correctedName, extensionFix),
+      processPhotoInner(file, id, options, needsThumbnail, format, correctedName, extensionFix, giveUp.signal),
       PROCESS_TIMEOUT_MS,
       'Processing timed out',
     )
@@ -175,6 +184,9 @@ export async function processPhoto(
       converted: false,
       extensionFix,
     }
+  } finally {
+    signal?.removeEventListener('abort', onCancel)
+    giveUp.abort(new Error('Processing timed out'))
   }
 }
 
@@ -186,6 +198,7 @@ async function processPhotoInner(
   format: ImageFormat | null,
   correctedName: string,
   extensionFix: ProcessPhotoResult['extensionFix'],
+  signal: AbortSignal,
 ): Promise<ProcessPhotoResult> {
   const exifDate = await extractExifDate(file)
   const { date, source: dateSource } = resolveDate(exifDate, file.lastModified)
@@ -211,7 +224,7 @@ async function processPhotoInner(
   // quality reduction later falls back to the original HEIC bytes for output.
   const needsHeicDecode = sourceIsHeic && (options.convertHeic || options.squarify || effectiveReduceQuality)
   const decodedJpeg = needsHeicDecode
-    ? await restoreMetadata(await decodeHeicToJpeg(file, resolveQuality(options, DEFAULT_HEIC_QUALITY)))
+    ? await restoreMetadata(await decodeHeicToJpeg(file, resolveQuality(options, DEFAULT_HEIC_QUALITY), signal))
     : null
 
   let outputBlob: Blob = decodedJpeg ?? file
@@ -254,7 +267,7 @@ async function processPhotoInner(
   // if we already have one (e.g. from "Convert HEIC") - effectively free.
   let thumbnailUrl: string | null = null
   if (needsThumbnail) {
-    const previewBlob = sourceIsHeic ? (decodedJpeg ?? (await decodeHeicToJpeg(file, 0.7))) : outputBlob
+    const previewBlob = sourceIsHeic ? (decodedJpeg ?? (await decodeHeicToJpeg(file, 0.7, signal))) : outputBlob
     thumbnailUrl = await makeThumbnail(previewBlob)
   }
 

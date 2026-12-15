@@ -129,6 +129,17 @@ function replaceWorker(index: number): void {
   }
 }
 
+/** Gives up on a job nobody is waiting for any more: its caller is rejected
+ *  right away, and if it hasn't started it leaves the queue. A job a worker
+ *  is already decoding is left to finish, with its result ignored: stopping
+ *  the worker would mean a fresh one loading the decoder from scratch, which
+ *  measured about a second slower than just letting the decode finish. */
+function abandonJob(id: number, reason: Error): void {
+  const queued = queue.findIndex((job) => job.id === id)
+  if (queued !== -1) queue.splice(queued, 1)[0].reject(reason)
+  else active.get(id)?.reject(reason) // settling it later is then a no-op
+}
+
 function startJob(workerIndex: number, job: QueuedJob): void {
   busyWith[workerIndex] = job.id
   const timer = setTimeout(() => {
@@ -178,24 +189,41 @@ function ensurePool(): boolean {
  * everything from here on if the pool itself fails to start - so a shim gap,
  * a worker crash, or a worker hanging on a pathological file all degrade to
  * "slower" rather than "the whole batch stalls forever."
+ *
+ * Aborting `signal` (the photo was cancelled or timed out) rejects with the
+ * signal's reason - with no main-thread fallback, since nobody wants the
+ * result - and takes the job out of the queue if it hasn't started, so it
+ * doesn't hold up the jobs behind it.
  */
 export async function decodeHeicInWorker(
   file: File,
   quality: number,
   mainThreadDecode: (file: File, quality: number) => Promise<Blob>,
+  signal?: AbortSignal,
 ): Promise<Blob> {
+  signal?.throwIfAborted()
   if (!ensurePool()) {
     warnFallbackOnce('worker pool unavailable')
     return mainThreadDecode(file, quality)
   }
 
+  const id = nextJobId++
+  const onAbort = () => abandonJob(id, abortReason(signal!))
   try {
     return await new Promise<Blob>((resolve, reject) => {
-      queue.push({ id: nextJobId++, file, quality, resolve, reject })
+      queue.push({ id, file, quality, resolve, reject })
+      signal?.addEventListener('abort', onAbort, { once: true })
       dispatch()
     })
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw err
     warnFallbackOnce('a worker job failed')
     return mainThreadDecode(file, quality)
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
   }
+}
+
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error('HEIC decode cancelled')
 }

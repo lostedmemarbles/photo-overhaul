@@ -105,3 +105,4 @@ test('Continue after a Cancel processes what the run missed plus anything loaded
   await expect(page.getByRole('heading', { name: /Not processed/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Process', exact: true })).toBeVisible()
 })
+

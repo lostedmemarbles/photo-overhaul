@@ -112,3 +112,50 @@ describe('decodeHeicInWorker', () => {
     expect(fallback).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('decodeHeicInWorker cancellation', () => {
+  it('a cancelled queued job is dropped and never reaches a worker', async () => {
+    const fallback = vi.fn(async () => new Blob(['main']))
+    const n = pool.HEIC_DECODE_CONCURRENCY
+    const running = Array.from({ length: n }, () => pool.decodeHeicInWorker(file(), 0.9, fallback))
+    const cancel = new AbortController()
+    const queued = pool.decodeHeicInWorker(file(), 0.9, fallback, cancel.signal)
+    const next = pool.decodeHeicInWorker(file(), 0.9, fallback)
+
+    cancel.abort(new Error('cancelled'))
+    await expect(queued).rejects.toThrow('cancelled')
+
+    // The next job takes the first free worker, not the cancelled one.
+    live()[0].finishOne()
+    const nextId = live()[0].inbox[0].id
+    live()[0].finishOne()
+    await Promise.all([...running.slice(0, 1), next])
+    expect(nextId).toBe(n + 1)
+    expect(fallback).not.toHaveBeenCalled()
+  })
+
+  it('a cancelled running job lets its worker finish, then the worker moves on', async () => {
+    const fallback = vi.fn(async () => new Blob(['main']))
+    const cancels = Array.from({ length: pool.HEIC_DECODE_CONCURRENCY }, () => new AbortController())
+    const abandoned = cancels.map((c) => pool.decodeHeicInWorker(file(), 0.9, fallback, c.signal))
+    const next = pool.decodeHeicInWorker(file(), 0.9, fallback)
+
+    cancels[2].abort()
+    await expect(abandoned[2]).rejects.toThrow()
+    // The worker isn't restarted (that costs more than finishing the decode).
+    expect(FakeWorker.all[2].terminated).toBe(false)
+    FakeWorker.all[2].finishOne()
+    FakeWorker.all[2].finishOne() // and then runs the next job
+    await expect(next).resolves.toBeInstanceOf(Blob)
+    expect(fallback).not.toHaveBeenCalled()
+  })
+
+  it('an already-cancelled job never starts', async () => {
+    const fallback = vi.fn(async () => new Blob(['main']))
+    const cancel = new AbortController()
+    cancel.abort()
+    await expect(pool.decodeHeicInWorker(file(), 0.9, fallback, cancel.signal)).rejects.toThrow()
+    expect(FakeWorker.all).toHaveLength(0)
+    expect(fallback).not.toHaveBeenCalled()
+  })
+})
