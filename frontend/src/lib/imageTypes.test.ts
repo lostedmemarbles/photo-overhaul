@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest'
-import { filenameForFormat, isImageFilename, mimeTypeForFilename, sniffImageFormat } from './imageTypes'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  filenameForFormat,
+  isImageFilename,
+  mimeTypeForFilename,
+  READ_FORMAT_TIMEOUT_MS,
+  readImageFormat,
+  sniffImageFormat,
+} from './imageTypes'
 
 describe('isImageFilename', () => {
   it('accepts known photo extensions case-insensitively', () => {
@@ -75,5 +82,29 @@ describe('filenameForFormat', () => {
 
   it('leaves the name alone when the format is unknown', () => {
     expect(filenameForFormat('mystery.heic', null)).toBe('mystery.heic')
+  })
+})
+
+describe('readImageFormat', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('reads the format from the file itself', async () => {
+    const jpeg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10])])
+    expect(await readImageFormat(jpeg)).toBe('jpeg')
+  })
+
+  it('gives up on a read that hangs, so the photo is still processed', async () => {
+    vi.useFakeTimers()
+    const hanging = new Blob(['x'])
+    hanging.slice = () => ({ arrayBuffer: () => new Promise<ArrayBuffer>(() => {}) }) as unknown as Blob
+    const result = readImageFormat(hanging)
+    await vi.advanceTimersByTimeAsync(READ_FORMAT_TIMEOUT_MS)
+    expect(await result).toBeNull()
+  })
+
+  it('treats a failed read as unknown', async () => {
+    const broken = new Blob(['x'])
+    broken.slice = () => ({ arrayBuffer: () => Promise.reject(new Error('gone')) }) as unknown as Blob
+    expect(await readImageFormat(broken)).toBeNull()
   })
 })

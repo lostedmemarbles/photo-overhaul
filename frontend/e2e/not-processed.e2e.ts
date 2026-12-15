@@ -61,3 +61,34 @@ test('failed photos and non-photo files are listed as not processed, with the ri
     .sort()
   expect(names).toEqual(['failed-to-process/corrupt.jpg', 'good.jpg', 'other-files/broken.zip', 'other-files/notes.txt'])
 })
+
+test('a photo whose format check hangs is still processed, by its name', async ({ page }) => {
+  test.setTimeout(60_000)
+  // The format check reads the first 64 bytes via file.slice(0, 64): make that one read never finish.
+  await page.addInitScript(`
+    const slice = File.prototype.slice
+    File.prototype.slice = function (...args) {
+      const part = slice.apply(this, args)
+      if (this.name === 'stuck.jpg' && args[0] === 0 && args[1] === 64) part.arrayBuffer = () => new Promise(() => {})
+      return part
+    }
+  `)
+  await page.goto('/')
+  const jpeg = Buffer.from(
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 40
+      canvas.height = 20
+      canvas.getContext('2d')!.fillRect(0, 0, 20, 20)
+      const blob = await new Promise<Blob>((r) => canvas.toBlob((b) => r(b!), 'image/jpeg'))
+      return [...new Uint8Array(await blob.arrayBuffer())]
+    }),
+  )
+  await page.locator('input[type="file"]').setInputFiles([
+    { name: 'stuck.jpg', mimeType: 'image/jpeg', buffer: jpeg },
+    { name: 'fine.jpg', mimeType: 'image/jpeg', buffer: jpeg },
+  ])
+  await page.getByRole('button', { name: 'Process', exact: true }).click()
+  await page.getByAltText('Processing').waitFor({ state: 'detached', timeout: 30_000 })
+  await expect(page.getByRole('main').getByText('2/2 processed')).toBeVisible()
+})

@@ -2,7 +2,7 @@ import exifr from 'exifr'
 import heic2any from 'heic2any'
 import { resolveDate, toIsoDate } from './dates'
 import { decodeHeicInWorker } from './heicWorkerPool'
-import { filenameForFormat, type ImageFormat, sniffImageFormat, SNIFF_BYTES } from './imageTypes'
+import { filenameForFormat, type ImageFormat, readImageFormat } from './imageTypes'
 import { type PhotoMetadata, readSourceMetadata, withSourceMetadata } from './metadata'
 import { resolveQuality } from './quality'
 import type { ProcessedPhoto, ProcessingOptions } from './types'
@@ -23,16 +23,6 @@ const DEFAULT_RECOMPRESS_QUALITY = 0.9
 function isHeic(file: File): boolean {
   const name = file.name.toLowerCase()
   return HEIC_TYPES.includes(file.type.toLowerCase()) || HEIC_EXTENSIONS.some((ext) => name.endsWith(ext))
-}
-
-/** The file's real format from its leading bytes, or null if unreadable or
- *  unrecognized (then its name/MIME type is trusted instead). */
-async function readFormat(file: File): Promise<ImageFormat | null> {
-  try {
-    return sniffImageFormat(new Uint8Array(await file.slice(0, SNIFF_BYTES).arrayBuffer()))
-  } catch {
-    return null
-  }
 }
 
 function stripExtension(name: string): string {
@@ -152,7 +142,7 @@ export async function processPhoto(
   // Files sometimes carry the wrong extension (e.g. a JPEG saved as .heic).
   // Going by the real bytes means such a file is processed as what it really
   // is - instead of failing - and gets a matching extension in the zip.
-  const format = await readFormat(file)
+  const format = await readImageFormat(file)
   const correctedName = filenameForFormat(file.name, format)
   const extensionOf = (name: string) => name.match(/\.[^./\\]+$/)?.[0] ?? ''
   const extensionFix =

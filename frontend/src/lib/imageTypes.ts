@@ -1,3 +1,5 @@
+import { withTimeout } from './withTimeout'
+
 export const ACCEPTED_IMAGE_EXTENSIONS = ['.heic', '.heif', '.jpg', '.jpeg', '.png']
 
 const EXTENSION_TO_MIME: Record<string, string> = {
@@ -65,4 +67,22 @@ export function filenameForFormat(name: string, format: ImageFormat | null): str
   const lower = name.toLowerCase()
   if (EXTENSIONS_FOR_FORMAT[format].some((ext) => lower.endsWith(ext))) return name
   return `${name.replace(/\.[^./\\]+$/, '')}${EXTENSIONS_FOR_FORMAT[format][0]}`
+}
+
+// Reading 64 bytes is instant, so a read that takes this long has hung. It
+// runs before processPhoto's own timeout starts (that needs the corrected
+// name for its result), so it needs a limit of its own - otherwise a hung
+// read would stall that photo's lane, and the batch with it.
+export const READ_FORMAT_TIMEOUT_MS = 10_000
+
+/** The file's real format from its leading bytes, or null if unreadable,
+ *  unrecognized, or the read hangs (then its name/MIME type is trusted
+ *  instead, and processing goes on as usual). */
+export async function readImageFormat(file: Blob): Promise<ImageFormat | null> {
+  try {
+    const bytes = await withTimeout(file.slice(0, SNIFF_BYTES).arrayBuffer(), READ_FORMAT_TIMEOUT_MS)
+    return sniffImageFormat(new Uint8Array(bytes))
+  } catch {
+    return null
+  }
 }
